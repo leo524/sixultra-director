@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>SIXULTRA · 视频导演</title
+  ><link rel="icon" href="/symbol.svg" /><link
+    rel="stylesheet"
+    href="/style.css"
+  /><link rel="stylesheet" href="/studio.css" />
+  <body>
+    <header>
+      <div class="workspaceBar">
+        <a class="brand" href="/new"><img src="/wordmark.svg" alt="SIXULTRA" /></a>
+        <div class="workspaceLinks" role="group" aria-label="工作台">
+          <a href="/new" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+            新建项目
+          </a>
+          <a class="liblink" href="/library" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l5-5 3 3 5-6 5 6M8 8h.5"/></svg>
+            导演灵感库
+          </a>
+        </div>
+      </div>
+      <span id="title"></span>
+      <nav aria-label="项目流程"></nav>
+      <div id="action" class="row"></div>
+    </header>
+    <main></main>
+    <dialog>
+      <div id="modal"></div>
+      <button id="close" aria-label="关闭">×</button>
+    </dialog>
+    <div role="status" id="toast"></div>
+    <script src="/handoff.js"></script>
+    <script src="/app.js"></script>
+    <script src="/aperture.js"></script>
+    <script src="/tools.js"></script>
+  </body>
+</html>

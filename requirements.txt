@@ -1,0 +1,6 @@
+# Python 3.12. The browser renderer and FFmpeg are installed separately.
+Pillow>=10.1
+numpy>=1.26
+faster-whisper==1.2.1
+av==16.1.0
+pyJianYingDraft==0.3.1

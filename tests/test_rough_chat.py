@@ -1,0 +1,141 @@
+"""Exercise the workbench handoff without queueing messages or writing real drafts."""
+
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import relay
+import rough_chat
+import rough_studio
+import speech
+from director import read, save
+
+
+class RoughChat(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        staging = root / ".sixultra-uploads"
+        upload = staging / "upload"
+        upload.mkdir(parents=True)
+        self.server = SimpleNamespace(
+            projects=root, staging=staging, dest=("stub", "bound-thread")
+        )
+        self.send = self.enterContext(
+            patch.object(relay, "send", return_value="queued")
+        )
+        src = upload / "clip.mp4"
+        src.write_bytes(b"sample")
+        self.media = {
+            "duration": 6,
+            "height": 720,
+            "width": 1280,
+            "fps": "30",
+            "audio": True,
+        }
+        item = rough_studio.prepare(
+            self.server, src, "untrusted-filename.mp4", self.media
+        )
+        self.body = {
+            "id": item["id"],
+            "confirmed": True,
+            "title": "untrusted-title",
+            "thread": "client-thread",
+        }
+        self.folder = root / ("rough-" + item["id"])
+
+    def confirm(self, **kwargs):
+        return rough_studio.confirm(self.server, dict(self.body, **kwargs))
+
+    def test_confirm_once_even_on_double_click(self):
+        self.send.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.confirm(confirmed=False)
+        self.assertFalse(self.folder.exists())
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lambda i: self.confirm(), range(3)))
+        public = self.confirm()
+        self.assertEqual(public["relayStatus"], "queued")
+        self.assertNotIn("request", public)
+        self.assertNotIn("source", public)
+        self.send.assert_called_once()
+        dest, text = self.send.call_args.args
+        self.assertEqual(dest, self.server.dest)
+        self.assertNotIn("untrusted", text)
+        self.assertNotIn("client-thread", text)
+        self.assertIn(str(self.folder), text)
+        self.assertIn(read(self.folder / "job.json")["request"], text)
+        with self.assertRaises(ValueError):
+            rough_studio.process(self.folder)
+
+    def test_only_retry_definitive_failures_once_per_attempt(self):
+        with patch.object(relay, "destination", return_value=None):
+            self.assertEqual(self.confirm()["relayStatus"], "offline")
+        self.confirm()
+        self.send.assert_not_called()
+        self.send.side_effect = ["failed", "unknown"]
+        self.assertEqual(self.confirm(retryAttempt=1)["relayStatus"], "failed")
+        self.confirm(retryAttempt=1)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(self.confirm(retryAttempt=2)["relayStatus"], "unknown")
+        self.confirm(retryAttempt=3)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_no_processing_wrong_source_or_token(self):
+        self.confirm()
+        job = read(self.folder / "job.json")
+        with self.assertRaises(ValueError):
+            rough_chat.execute(self.folder, "bad", "analyze")
+        (self.folder / "clip.mp4").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            rough_chat.execute(self.folder, job["request"], "analyze")
+        self.assertFalse((self.folder / "analysis").exists())
+
+    def test_preview_required_and_invalidated_by_edits(self):
+        self.confirm()
+        token = read(self.folder / "job.json")["request"]
+
+        def run(op, *args):
+            return rough_chat.execute(self.folder, token, op, *args)
+
+        phrase = "我们再来看第二个案例"
+        words = [
+            [i * 0.2 + 0.1, i * 0.2 + 0.25, c]
+            for i, c in enumerate(phrase * 2 + "的具体操作")
+        ]
+        result = ([[0.1, 5.1]], words, np.zeros(96000, dtype=np.float32))
+        with (
+            patch.object(speech, "recognize", return_value=result),
+            patch.object(speech, "video_info", return_value=self.media),
+            patch.object(speech, "analyze", side_effect=AssertionError),
+        ):
+            self.assertEqual(run("analyze")["stage"], "editing")
+            with self.assertRaises(ValueError):
+                run("analyze")
+        work = self.folder / "analysis"
+        decisions = {
+            "cuts": [[0, len(phrase), "重复起句"]],
+            "fixes": [],
+            "breakBefore": [2 * len(phrase)],
+        }
+        save(decisions, work / "decisions.json")
+        preview = run("preview")
+        self.assertEqual(preview["editorial"]["mode"], "chat")
+        self.assertEqual((work / "preview.srt").read_text().count(phrase), 1)
+        self.assertTrue((work / "listen.wav").is_file())
+        with patch.object(rough_studio, "publish") as publish:
+            with self.assertRaises(ValueError):
+                run("finish", preview["preview"], "")
+            save(dict(decisions, cuts=[]), work / "decisions.json")
+            with self.assertRaises(ValueError):
+                run("finish", preview["preview"], "检查")
+            publish.assert_not_called()
+        self.assertFalse((self.folder / "draft.zip").exists())

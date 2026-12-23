@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SIXULTRA · 导演工作台</title>
+    <script>
+      // Direct file opens cannot load the server's root-relative scripts or drafts.
+      if (location.protocol === "file:") {
+        const workbench = "http://127.0.0.1:5295/new";
+        document.documentElement.hidden = true;
+        document.addEventListener("DOMContentLoaded", () => {
+          const link = document.createElement("a");
+          link.href = workbench;
+          link.textContent = "打开 SIXULTRA 本机工作台";
+          document.body.replaceChildren(link);
+          document.documentElement.hidden = false;
+        });
+        location.replace(workbench);
+      }
+    </script>
+    <link rel="icon" href="/symbol.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/studio.css" />
+  </head>
+  <body class="studio">
+    <header>
+      <div class="workspaceBar">
+        <a class="brand" href="/new"><img src="/wordmark.svg" alt="SIXULTRA" /></a>
+        <div class="workspaceLinks" role="group" aria-label="工作台">
+          <a href="/new">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+            新建项目
+          </a>
+          <a class="liblink" href="/library">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l5-5 3 3 5-6 5 6M8 8h.5"/></svg>
+            导演灵感库
+          </a>
+        </div>
+      </div>
+      <nav aria-label="工作模式">
+        <button id="cutTab"><i data-i="cut"></i>视频初剪</button>
+        <button id="new" class="cur"><i data-i="film"></i>特效包装</button>
+      </nav>
+      <button id="recent"><i data-i="folder"></i>最近项目</button>
+    </header>
+    <main id="cutPage" hidden>
+      <div class="cutIntro">
+        <h1>原片转剪映草稿</h1>
+        <p class="muted">
+          由当前对话的大模型通读口播、精简重录和停顿、校对字幕。视频与字幕分轨，方便在剪映里继续调整。
+        </p>
+      </div>
+      <input
+        id="cutFile"
+        type="file"
+        accept=".mp4,.mov,.m4v,.webm,.mkv"
+        hidden
+      />
+      <button id="cutDrop" aria-label="上传原片">
+        <span class="cutMark" aria-hidden="true"><i data-i="cut"></i></span>
+        <b>点击或拖入一段原片</b>
+        <span>支持 MOV、MP4、M4V、WebM 和 MKV</span>
+        <strong><i data-i="upload"></i>上传原片</strong>
+      </button>
+      <div id="cutState" class="panel" role="status" hidden></div>
+      <p class="muted" id="cutHint">
+        上传仅在本机暂存。预览后点击「确认初剪」，任务会自动发到启动工作台的对话。
+      </p>
+      <section id="cutHistory" hidden>
+        <div class="row split">
+          <h2>最近初剪</h2>
+          <button class="mint" id="allCuts">全部项目</button>
+        </div>
+        <div id="cutList"></div>
+      </section>
+    </main>
+    <main id="create" hidden>
+      <div class="pageTitle">
+        <h1>新建项目</h1>
+        <label
+          ><input
+            id="name"
+            aria-label="项目名称"
+            maxlength="96"
+            placeholder="输入项目名称" /><i data-i="pen"></i
+        ></label>
+      </div>
+      <div class="setup">
+        <section class="panel" id="media">
+          <div class="row split">
+            <h2>视频与字幕</h2>
+            <button class="mint" id="choose">
+              <i data-i="upload"></i>上传文件
+            </button>
+          </div>
+          <input
+            hidden
+            id="files"
+            type="file"
+            multiple
+            accept=".mov,.mp4,.webm,.mkv,.m4v,.srt"
+          />
+          <input
+            hidden
+            id="videoPick"
+            type="file"
+            accept=".mov,.mp4,.m4v,.mkv,.webm"
+          />
+          <input hidden id="capPick" type="file" accept=".srt" />
+          <div id="drop">
+            <button id="pick">
+              <i data-i="upload"></i><b>点击或拖入视频和字幕</b
+              ><span>支持 MOV、MP4、WebM、MKV、M4V 和 SRT</span>
+            </button>
+            <video
+              id="watch"
+              hidden
+              controls
+              preload="metadata"
+              playsinline
+            ></video>
+            <div id="unsupported" hidden>
+              浏览器无法直接预览此编码，仍可使用已读取的视频。
+            </div>
+          </div>
+          <div id="videoRow"></div>
+          <div id="capRow"></div>
+          <p id="mediaHint" class="muted">未上传字幕时，将在本机自动识别。</p>
+        </section>
+        <section id="direction">
+          <div class="row typeHeading">
+            <h2>内容类型</h2><span id="typeHint" class="muted"></span>
+          </div>
+          <div id="types" role="group" aria-label="内容类型"></div>
+          <div class="panel" id="writing" hidden>
+            <div class="row split">
+              <h2><i data-i="pen"></i>创意说明</h2>
+              <button id="cite" class="mint">＠ 引用灵感库</button>
+            </div>
+            <div id="edit">
+              <div aria-hidden="true" id="paint"></div>
+              <textarea
+                maxlength="6000"
+                aria-label="创意说明"
+                id="brief"
+                spellcheck="false"
+              ></textarea>
+            </div>
+            <div class="row split refsTitle">
+              <h3>已引用的灵感</h3>
+              <button id="addCase" class="mint">＋ 添加案例</button>
+            </div>
+            <div id="refs"></div>
+          </div>
+          <section class="panel" id="proposal" aria-labelledby="proposalHeading">
+            <div class="row split proposalHead">
+              <h2 id="proposalHeading"><label for="proposalText">提案建议</label><small>选填</small></h2>
+              <div class="row proposalPick">
+                <button id="addFolder" class="mint"><i data-i="folder"></i>选择文件夹</button>
+                <button id="addMaterial" class="mint"><i data-i="upload"></i>上传素材</button>
+              </div>
+            </div>
+            <textarea id="proposalText" maxlength="6000" rows="4"
+              placeholder="可以写下想突出的内容、开场节奏或素材用法，也可以只上传参考素材。"></textarea>
+            <input id="materialFiles" type="file" multiple hidden
+              accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.wav,.aac,.flac,.ogg" />
+            <input id="materialFolder" type="file" webkitdirectory multiple hidden />
+            <button id="materialDrop" aria-label="选择提案参考素材">
+              <i data-i="library"></i>
+              <b>拖入素材文件夹、图片、视频或音频</b>
+              <small>包含子目录 · 仅在本机暂存 · 最多 200 份，单份 1 GB 以内</small>
+            </button>
+            <div id="folderList"></div>
+            <div id="materialList"></div>
+            <p id="materialStatus" role="status" hidden></p>
+          </section>
+        </section>
+      </div>
+      <footer>
+        <span id="save" role="status"></span>
+        <div class="row">
+          <button id="cancel">取消</button
+          ><button id="generate" class="primary">
+            生成创意提案 <i data-i="arrow"></i>
+          </button>
+        </div>
+      </footer>
+    </main>
+    <main id="library" hidden></main>
+    <dialog>
+      <div id="modal"></div>
+      <button id="close" aria-label="关闭">×</button>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script src="/handoff.js"></script>
+    <script src="/studio.js"></script>
+  </body>
+</html>
