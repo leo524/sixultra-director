@@ -1,6 +1,26 @@
 // Only user actions can queue a trial or save a reviewed edition.
 const showMethod = (key, val) =>
   '<div class="method"><b>' + esc(key) + "</b><p>" + esc(val) + "</p></div>";
+function productRhythm(study) {
+  if (!study?.motionBySecond?.length) return "";
+  const { motionBySecond, audioDb, demos } = study;
+  const bars = (values, ratio, fill, y, label) => values.slice(0, motionBySecond.length)
+    .map((v, i) => {
+      const h = Math.max(0.6, Math.min(1, ratio(v)) * 30);
+      return `<rect x="${i}" y="${y-h}" width=".9" height="${h}" fill="${fill}"><title>${esc(tm(i))} · ${esc(label(v))}</title></rect>`;
+    }).join("");
+  return '<details><summary style="color:var(--accent-text)">产品演示与声画节奏 · ' + demos.length + ' 处落点</summary>' +
+    '<p class="muted">每格一秒，粉色为画面变化面积' + (audioDb.length ? '，灰色为混音强度' : '，无音轨') + '。</p>' +
+    `<svg role="img" aria-label="全片声画变化" style="display:block;width:100%;height:${audioDb.length ? 88 : 44}px" viewBox="0 0 ${motionBySecond.length} ${audioDb.length ? 70 : 35}" preserveAspectRatio="none">` +
+    bars(motionBySecond, v => v, "#d90054", 32, v => Math.round(v*100)+"%") +
+    bars(audioDb, v => (v+50)/50, "#727781", 67, v => v+" dBFS") +
+    '</svg><div class="row split muted"><small>00:00</small><small>' + tm(motionBySecond.length/2) +
+    '</small><small>' + tm(motionBySecond.length) + '</small></div>' +
+    demos.map(d => showMethod(d.land.toFixed(2) + " 秒",
+      d.sid + " 镜 · 结果停留 " + (d.until-d.land).toFixed(2) + " 秒 · " + d.sound +
+      (d.sound !== "音效" ? "" : d.nearestPeakMs == null ? " · 未检出独立音效" :
+        " · 最近峰值 " + (d.nearestPeakMs > 0 ? "+" : "") + d.nearestPeakMs + " ms"))).join("") + "</details>";
+}
 function proposalDetails() {
   const suggestion = p.proposal;
   if (!suggestion) return "";
@@ -48,8 +68,8 @@ function reviewTools(v) {
     '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
     '<rect x="3" y="2" width="14" height="16" rx="2"/><path d="M7 6h6M7 11l2 2 4-4"/></svg>' +
     '自审记录</button></div><div class="row">' +
-    '<button class="mint coverAction" data-act="cover" aria-haspopup="dialog">' + ic("cover") + '生成封面</button>' +
-    '<button class="mint" data-act="template" ' +
+    '<button class="textAction coverAction" data-act="cover" aria-haspopup="dialog">' + ic("cover") + '生成封面</button>' +
+    '<button class="textAction" data-act="template" ' +
     (templateBlocked()
       ? 'disabled title="请先处理审片意见"'
       : "") +
@@ -103,6 +123,7 @@ async function toolsAction(k) {
         '<div class="auditBody" tabindex="0" autofocus role="region" aria-label="自审记录正文">' +
         '<p class="muted">制作时保存的检查结果和评分依据，无需确认。</p>' +
         '<p class="tip">' + esc(facts) + "</p>" +
+        productRhythm(a?.product) +
         (qa.scores || [])
           .map((n, i) => '<div class="method auditScore"><b>' +
             esc(names[i] || "第 " + (i + 1) + " 项") + '</b><span>' + esc(n) +
@@ -365,7 +386,7 @@ async function templateReview(version) {
       </div>
       <div class="componentGrid">
         <div class="componentPicker">
-          <div class="row split"><h3>公共组件</h3><button class="mint" id="toggleAll">全不选</button></div>
+          <div class="row split"><h3>公共组件</h3><button class="textAction" id="toggleAll">全不选</button></div>
           <div id="componentList">${items.map((c,i) => `
             <div class="componentRow">
               <input type="checkbox" checked aria-label="收录${esc(c.name)}" value="${esc(c.id)}">
@@ -375,7 +396,7 @@ async function templateReview(version) {
         <div class="componentEditor">
           <div class="row split"><h3>原片对照</h3><span class="muted" id="clipRange"></span></div>
           <video playsinline controls preload="metadata" id="templateVideo" src="${esc(version.file)}"></video>
-          <div class="row split"><span id="componentSlots"></span><button class="mint" id="playExample">播放片段</button></div>
+          <div class="row split"><span id="componentSlots"></span><button class="textAction" id="playExample">播放片段</button></div>
           <label>组件名称<input class="formfield" id="componentName" maxlength="32"></label>
           <label>复用说明<textarea class="formfield" id="componentRule" rows="2" maxlength="360"></textarea></label>
           <details id="componentParams"><summary>查看复用参数</summary><p></p></details>
@@ -458,7 +479,7 @@ async function templateReview(version) {
       const r=await postTool("template",body);
       const title=r.duplicate ? "该版本已收录" : "模板已保存";
       if(!panel.isConnected) return toast(title+" · "+r.item.name);
-      modal(`<div class="projectDetails"><h2>${title}</h2><p class="tip">${esc(r.item.name)} · ${r.item.recipe.components ? r.item.recipe.components.length+" 个公共组件" : "历史模板"}</p><a class="mint" href="/library?id=${esc(r.item.id)}" target="_blank" rel="noopener">查看灵感模板 ↗</a></div>`);
+      modal(`<div class="projectDetails"><h2>${title}</h2><p class="tip">${esc(r.item.name)} · ${r.item.recipe.components ? r.item.recipe.components.length+" 个公共组件" : "历史模板"}</p><a class="textAction" href="/library?id=${esc(r.item.id)}" target="_blank" rel="noopener">查看灵感模板 ↗</a></div>`);
     } catch(e) {
       if(!panel.isConnected) return toast(e.message);
       saving=false;

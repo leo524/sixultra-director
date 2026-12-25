@@ -637,7 +637,9 @@ function tick() {
     }
   }
   $("#clock").textContent = tm(at) + " / " + tm(p.duration);
-  $("#seek").value = at;
+  const progress = $("#seek");
+  progress.value = at;
+  progress.style.setProperty("--played", (progress.valueAsNumber / p.duration) * 100 + "%");
 }
 function seek(t) {
   vid().pause();
@@ -649,12 +651,7 @@ function seek(t) {
 function review() {
   const v = p.versions.find((v) => v.id === p.active);
   $("main").innerHTML =
-    reviewTools(v) + '<section class="review"><div class="player"><div class="wall"><div class="screen" style="--screen-ratio:' + p.width / p.height + ';width:min(100%,calc((100vh - 355px) * ' +
-    p.width / p.height +
-    "));aspect-ratio:" +
-    p.width +
-    "/" +
-    p.height +
+    reviewTools(v) + '<section class="review"><div class="player"><div class="wall"><div class="screen" style="--screen-ratio:' + p.width / p.height +
     '"><video id="video" playsinline preload="auto" poster="' + esc(p.scenes[0].image) + '" src="' +
     esc(v.file) +
     '"></video><div id="marquee"></div></div></div><input id="seek" aria-label="播放位置" type="range" min="0" step=".001" max="' +

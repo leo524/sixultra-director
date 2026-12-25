@@ -7,7 +7,7 @@
     <script>
       // Direct file opens cannot load the server's root-relative scripts or drafts.
       if (location.protocol === "file:") {
-        const workbench = "http://127.0.0.1:5295/new";
+        const workbench = "http://127.0.0.1:5294/new";
         document.documentElement.hidden = true;
         document.addEventListener("DOMContentLoaded", () => {
           const link = document.createElement("a");
@@ -70,7 +70,7 @@
       <section id="cutHistory" hidden>
         <div class="row split">
           <h2>最近初剪</h2>
-          <button class="mint" id="allCuts">全部项目</button>
+          <button class="textAction" id="allCuts">全部项目</button>
         </div>
         <div id="cutList"></div>
       </section>
@@ -90,7 +90,7 @@
         <section class="panel" id="media">
           <div class="row split">
             <h2>视频与字幕</h2>
-            <button class="mint" id="choose">
+            <button class="textAction" id="choose">
               <i data-i="upload"></i>上传文件
             </button>
           </div>
@@ -136,7 +136,7 @@
           <div class="panel" id="writing" hidden>
             <div class="row split">
               <h2><i data-i="pen"></i>创意说明</h2>
-              <button id="cite" class="mint">＠ 引用灵感库</button>
+              <button id="cite" class="textAction">＠ 引用灵感库</button>
             </div>
             <div id="edit">
               <div aria-hidden="true" id="paint"></div>
@@ -149,7 +149,7 @@
             </div>
             <div class="row split refsTitle">
               <h3>已引用的灵感</h3>
-              <button id="addCase" class="mint">＋ 添加案例</button>
+              <button id="addCase" class="textAction">＋ 添加案例</button>
             </div>
             <div id="refs"></div>
           </div>
@@ -157,8 +157,8 @@
             <div class="row split proposalHead">
               <h2 id="proposalHeading"><label for="proposalText">提案建议</label><small>选填</small></h2>
               <div class="row proposalPick">
-                <button id="addFolder" class="mint"><i data-i="folder"></i>选择文件夹</button>
-                <button id="addMaterial" class="mint"><i data-i="upload"></i>上传素材</button>
+                <button id="addFolder" class="textAction"><i data-i="folder"></i>选择文件夹</button>
+                <button id="addMaterial" class="textAction"><i data-i="upload"></i>上传素材</button>
               </div>
             </div>
             <textarea id="proposalText" maxlength="6000" rows="4"

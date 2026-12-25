@@ -1,17 +1,19 @@
 """Opening reminders cover the whole five seconds without grading the edit."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import audit
+import compose
 
 
 class OpeningTest(unittest.TestCase):
     empty = bytes(64 * 36 * 4)
     visible = b"\xff" * len(empty)
 
-    def report(self, raw, sounds=(), cuts=(0, 2, 6)):
+    def report(self, raw, sounds=(), cuts=(0, 2, 6), levels=()):
         scenes = [
             dict(id=str(i), start=a, end=b, kind="口播贴片", proof="ok")
             for i, (a, b) in enumerate(zip(cuts, cuts[1:]), 1)
@@ -20,7 +22,30 @@ class OpeningTest(unittest.TestCase):
         parts = [dict(frames=round((s["end"] - s["start"]) * 30)) for s in scenes]
         cues = [dict(peak=t, gain=g) for t, g in sounds]
         pl = dict(signature="example", timeline=parts, sounds=cues)
-        return audit.audit(p, pl, [], [], raw)
+        return audit.audit(p, pl, [], [], raw, levels)
+
+    def test_masked_opening_even_with_loud_later_hit(self):
+        raw = (self.empty + self.visible) * 10
+        sounds = [(.2, .9), (.53, .63), (2.33, .8)]
+        for second, warn in [(-14.6, True), (-14, True), (-5, False), (None, False)]:
+            levels = [dict(at=t, deltaDb=db) for (t, _), db in zip(sounds, [-18.7, second, -4])]
+            r = self.report(raw, sounds, levels=levels)
+            self.assertEqual(r["opening"]["sfxVsSource"], levels)
+            self.assertEqual([f["dimension"] for f in r["flags"]], ["声音同步"] if warn else [])
+            self.assertNotIn("scores", r)
+
+    def test_first_hit_after_two_seconds_prompts_listening(self):
+        r = self.report((self.empty + self.visible) * 10, [(2, 1)])
+        self.assertIn("首两秒", r["flags"][0]["message"])
+
+    def test_no_source_or_muted_effect_removes_stale_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "opening-ab.wav"
+            for audio, gain in [(False, 1), (True, 0)]:
+                target.touch()
+                pl = dict(sounds=[dict(time=0, gain=gain)])
+                self.assertEqual(compose.opening_sound(dict(duration=1, audio=audio), pl, target), [])
+                self.assertFalse(target.exists())
 
     def test_early_hit_then_static_across_cut(self):
         r = self.report(self.empty * 2 + self.visible * 18, [(0.5, .4)])

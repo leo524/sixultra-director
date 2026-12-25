@@ -33,7 +33,7 @@ def opening_motion(raw):
     return [area(frames[:8]), area(frames[8:20])]
 
 
-def audit(p, pl, frames, layers, opening_pixels=None):
+def audit(p, pl, frames, layers, opening_pixels=None, opening_sound=()):
     fps = float(Fraction(p["fps"]))
     flags = []
     stats = Counter()
@@ -64,6 +64,13 @@ def audit(p, pl, frames, layers, opening_pixels=None):
         note(0, first, "首两秒没有图解或标记动作，核对口播本身能否引出主题。")
     if not peaks:
         note(5, first, f"前 {end:g} 秒没有独立音效落点，试听原声能否突出主动作且不压口播。")
+    elif peaks[0] >= 2:
+        note(5, first, "首两秒没有独立音效落点，复听现场声或核对留白意图。")
+    else:
+        early = [v["deltaDb"] for v in opening_sound if v["at"] < 2]
+        if early and all(db is not None and db <= -14 for db in early):
+            note(5, first, f"首两秒各落点的音效均比原声低至少 {-max(early):g} dB，"
+                           "小音量对比试听 opening-ab.wav，主动作听不清须重混。")
     run = 0
     prev = None
     coverage = {row["id"]: row for row in layers}
@@ -111,7 +118,8 @@ def audit(p, pl, frames, layers, opening_pixels=None):
         sampled=len(frames),
         types=dict(stats),
         sounds=len(pl["sounds"]),
-        opening=dict(end=end, first2Change=motion[0], next3Change=motion[1], sfxPeaks=peaks),
+        opening=dict(end=end, first2Change=motion[0], next3Change=motion[1], sfxPeaks=peaks,
+                     sfxVsSource=list(opening_sound)),
         cameraWarnings=rhythm["warnings"] if rhythm else [],
         flags=flags,
     )

@@ -17,6 +17,7 @@ from fractions import Fraction
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+import product
 SKILL = Path(__file__).resolve().parent.parent
 # Request-local roots isolate concurrent browser tabs. CLI tools continue to use cwd.
 _REQUEST_ROOT = ContextVar("director_project", default=None)
@@ -40,7 +41,7 @@ SLOTS = {
     "口播": "创意开场 轻量贴片 组合贴片 概念动画 信息动画 特色场景",
     "资讯": "新闻开场 人物贴片 新闻原文 素材包装 数据对比 事件解读",
     "实操": "成果展示 人物贴片 界面包装 操作引导 流程讲解 结果对比",
-    "产品展示": "产品亮相 核心卖点 产品特写 功能演绎 使用场景 价值呈现",
+    product.CATEGORY: product.SLOTS,
 }
 KINDS = ("纯口播", "口播贴片", "原创动画", "素材包装")
 
@@ -265,6 +266,7 @@ def init(a):
         dict(
             title=a.title or src.stem,
             category=a.category,
+            **({"promoVersion": 1} if a.category == product.CATEGORY else {}),
             slots=SLOTS[a.category].split(),
             video=vid,
             **data,
@@ -316,6 +318,8 @@ def ideas(raw, expected=None):
                 )
                 used.add(digest([im]))
         require(len(used) == 12, "需要 12 个不同的画面")
+        if product.enabled(p):
+            product.check_ideas(items)
         for n in pending(p):
             require(
                 items[n["choice"]] != p["ideas"][n["choice"]],
@@ -417,6 +421,8 @@ def board(raw, expected=None):
             )
         p.pop("boardSubmission", None)
         p.update(stage="board", scenes=items)
+        if product.enabled(p):
+            product.check_board(p, file)
         if p.get("category") == "口播":
             camera.check_portrait(p, camera.board_timeline(p))
         for n in p["notes"]:
@@ -491,6 +497,8 @@ def event(p, a):
         p["burnSubtitles"] = a["enabled"]
     elif op == "approve":
         require(stage == "board" and not pending(p), "请先处理分镜意见")
+        if product.enabled(p):
+            product.check_board(p, file, approving=True)
         for s in p["scenes"]:
             require(
                 not s.get("need") or s["assets"], "请给场景 " + s["id"] + " 补充素材"
@@ -714,6 +722,8 @@ def main():
                         "revision",
                     )
                 },
+                "category": p.get("category"),
+                **({"promoVersion": 1, "slots": p["slots"]} if product.enabled(p) else {}),
                 "creative": p.get("creative"),
                 "burnSubtitles": p.get("burnSubtitles", False),
                 "proposal": p.get("proposal"),

@@ -10,6 +10,7 @@ import time
 from uuid import UUID
 
 from director import active, pending, read, require, root, save
+import product
 
 RECEIPT = ".director-notice.json"
 ACTIONS = {"choose", "approve", "submitIdeas", "submitBoard", "submitReview"}
@@ -119,7 +120,7 @@ def prompt(project):
             message += f"保留锁定镜头和无关内容。使用 board 命令并附加 --revision {revision}，只发布本轮分镜。"
         else:
             message += f"按 pending.choice 区分 A 和 B。用新文件名并以 ideas 命令附加 --revision {revision} 发布。"
-    return message
+    return message + product.instruction(project, key)
 
 
 def subtitle_instruction(project):

@@ -10,6 +10,8 @@
 | 成片审阅 | 统一提交修改、切换版本、下载 MP4、保存灵感模板 |
 | 生成封面 | 选择「人物占比大」或「素材占比大」，支持 3:4、9:16 和 4:3 |
 
+做产品宣传片时选「产品展示」。两案以不同动作呈现产品差异，确认后按真实演示设计取景、声音与停留。导演自审会提示节奏过平、结果过短和音效错位。详见[产品宣传片](references/product.md)，无需另装 huashu-motion。
+
 ## 安装
 
 在有此私有仓库访问权的设备上，从 [最新发布](https://github.com/leo524/sixultra-director/releases/latest) 下载 `sixultra-director.zip`，解压到 `~/.codex/skills/`。`.skill` 与 ZIP 内容相同，任选一份。更新前保留旧目录备份，项目文件始终放在技能目录之外。

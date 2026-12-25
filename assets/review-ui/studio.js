@@ -36,7 +36,7 @@ const categories = ["口播", "资讯", "实操", "产品展示", "自定义"],
     "保留真人讲解，用贴片和图解突出观点",
     "梳理事件脉络，结合信源与数据对照",
     "放大关键操作，展示步骤和结果",
-    "用细节特写和使用场景呈现卖点",
+    "产品宣传片，用真实演示突出差异",
     "自己写创意说明，可引用灵感库案例",
   ];
 const listing = location.pathname === "/library",
@@ -190,7 +190,7 @@ function settings() {
     "例如，开场保留真人，讲到增长时用上传的图表，重点放大最后一段曲线。",
     "例如，先放报道原图，再放大关键数字。保留来源和日期。",
     "例如，开头先看成果，演示时放大鼠标附近的操作。参考视频只借鉴节奏。",
-    "例如，先用实拍展示使用场景，再用细节图突出材质。",
+    "例如，开场让一条原片展开成整套分镜。用录屏演示操作，停在修改前后对比。参考片只借鉴节奏。",
     "补充素材的具体用法，例如，首图用作开场，视频只参考转场节奏。",
   ][categories.indexOf(s.category)];
   if (custom) {
@@ -893,7 +893,7 @@ function cards() {
     list
       .map(
         (c) =>
-          `<article><button data-show="${c.id}" class="cardBtn"><img src="/library/${c.id}/3.jpg" loading="lazy" alt=""><span class="caseName">${E(c.name)}</span><span class="fact">${E([c.kind, c.category, ms(c.duration)].filter(Boolean).join(" · "))}</span></button><div class="row split"><span class="muted">${E(c.status)}</span><button data-use="${c.id}" class="mint">${picker ? "引用" : "用于新项目"} ↗</button></div></article>`,
+          `<article><button data-show="${c.id}" class="cardBtn"><img src="/library/${c.id}/3.jpg" loading="lazy" alt=""><span class="caseName">${E(c.name)}</span><span class="fact">${E([c.kind, c.category, ms(c.duration)].filter(Boolean).join(" · "))}</span></button><div class="row split"><span class="muted">${E(c.status)}</span><button data-use="${c.id}" class="textAction">${picker ? "引用" : "用于新项目"} ↗</button></div></article>`,
       )
       .join("") ||
     `<div class="empty"><h2>${db.cases.length ? "没有匹配的灵感" : "收藏第一条灵感"}</h2><p>上传喜欢的视频，或在成片审阅中把这次包装存为模板。</p><button class="outline" data-ingest>采集参考视频</button></div>`;
@@ -961,7 +961,7 @@ function componentList(recipe) {
     <p class="muted">点击时间可回看对应片段。新项目沿用组件参数和复用说明。</p>
     ${recipe.components.map(c => {
       const x=recipe.examples[c.id];
-      return `<div><button class="mint" data-at="${x.start}">${icon("film")} ${ms(x.start)}</button>
+      return `<div><button class="textAction" data-at="${x.start}">${icon("film")} ${ms(x.start)}</button>
        <div><b>${E(c.name)}</b><p>${E(c.rule)}</p><small>可替换 · ${E(c.slots.join("、"))}</small></div></div>`;
     }).join("")}</section>`;
 }

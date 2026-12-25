@@ -17,6 +17,7 @@ from pathlib import Path
 
 import camera
 import audit
+import product
 import subtitles
 from director import active, digest, edit, file, info, pending, read, require, review_scope, run, save
 
@@ -177,6 +178,8 @@ def plan(p):
     if old and pending(p):
         require(set(changed) <= changes, "发现范围外变更")
     signature_data = [timeline, scope] if scope["batch"] else timeline
+    if product.enabled(p):
+        signature_data = [signature_data, p["promoVersion"], [s.get("demo") for s in p["scenes"]]]
     if p.get("burnSubtitles"):
         signature_data = [signature_data, subtitles.signature(p)]
     sig = hashlib.sha256(json.dumps(signature_data, sort_keys=True).encode()).hexdigest()
@@ -305,6 +308,8 @@ def proof(p, pl):
             for a,b in zip(curve,curve[1:]):
                 if a[1:] != b[1:]:
                     boundaries.update(start+i for i in (a[0],(a[0]+b[0])//2,b[0]))
+    if product.enabled(p):
+        boundaries.update(product.frames(p))
     frames = sorted(boundaries |
         {min(round(p["duration"] * fps) - 1, round(t * fps)) for t in times}
     )
@@ -317,11 +322,12 @@ def proof(p, pl):
         },
         "proof/beats.json",
     )
-    save(audit.audit(p, pl, frames, read("proof/layers.json"), opening_pixels()), "proof/audit.json")
+    report = audit.audit(p, pl, frames, read("proof/layers.json"), opening_pixels(),
+                         opening_sound(p, pl))
     # Limit expression depth for long timelines without dropping cue points.
     terms = [f"eq(n\\,{v})" for v in frames]
     selected = "+".join("("+ "+".join(terms[i:i+20]) +")" for i in range(0,len(terms),20))
-    composite(
+    pulse = composite(
         p, pl, "cache/all.txt",
         f"select={selected},scale=360:-2,tile=4x5:padding=3:color=0x252525",
         ["-fps_mode", "vfr", "-q:v", "2", "proof/" + pl["signature"][:10] + "-%03d.jpg"],
@@ -342,10 +348,54 @@ def proof(p, pl):
             "pcm_s16le",
             "proof/listen.wav",
         )
+    if product.enabled(p):
+        study = product.measure(p, pl, pulse)
+        study["direction"] = p["ideas"][p["selected"]]["promo"]
+        study["audioDb"] = product.levels("proof/listen.wav") if p["audio"] or pl["sounds"] else []
+        save(study, "proof/product.json")
+        report["flags"].extend(study["flags"])
+        report["product"] = {k: study[k] for k in ("motionBySecond", "audioDb", "demos")}
+    save(report, "proof/audit.json")
     print("抽帧完成，复核录音与图像后填写 proof/qa.json", pl["signature"])
 
 
-def mix(p, pl, offset):
+def opening_sound(p, pl, destination=Path("proof/opening-ab.wav")):
+    """Compare mono stems before mastering. Use the same timing and gain as the edit."""
+    end = min(5, p["duration"])
+    cues = [e for e in pl["sounds"] if e["gain"] > 0 and e["time"] < end]
+    if not p["audio"] or not cues:
+        destination.unlink(missing_ok=True)
+        return []
+
+    import numpy as np
+
+    rate = 48000
+    n = round(end * rate)
+    def mono(*args):
+        raw = ff(*args, "-t", end, "-ac", 1, "-ar", rate, "-f", "f32le", "-")
+        data = np.frombuffer(raw, dtype="<f4")[:n]
+        return np.pad(data, (0, n - len(data)))
+
+    dry = mono("-i", p["video"], "-map", "0:a:0")
+    args, filters, _ = mix(dict(duration=end, audio=False), dict(sounds=cues), 0, master=False)
+    fx = mono(*args, "-filter_complex", ";".join(filters), "-map", "[a]")
+    ab = np.concatenate((dry, np.zeros(rate // 2), dry + fx))
+    ab *= 0.95 / max(1, np.max(np.abs(ab)))
+    with wave.open(str(destination), "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        out.writeframes((ab * 32767).round().astype("<i2").tobytes())
+
+    levels = []
+    for t in sorted(e["peak"] for e in cues if 0 <= e["peak"] < end):
+        window = slice(max(0, round((t - .04) * rate)), round((t + .08) * rate))
+        base, hit = (np.mean(track[window] ** 2) for track in (dry, fx))
+        # A pause in the source has no meaningful masking level.
+        db = None if base < 1e-5 else round(float(10 * np.log10(max(hit, 1e-12) / base)), 1)
+        levels.append(dict(at=t, deltaDb=db))
+    return levels
+
+
+def mix(p, pl, offset, *, master=True):
     args = []
     filters = []
     tracks = ["[0:a:0]"] if p["audio"] else []
@@ -356,9 +406,10 @@ def mix(p, pl, offset):
         tracks.append(f"[s{j}]")
 
     if tracks:
+        processing = ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000" if master else ""
         filters.append(
             "".join(tracks)
-            + f"amix=inputs={len(tracks)}:normalize=0,apad,atrim=duration={p['duration']},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]"
+            + f"amix=inputs={len(tracks)}:normalize=0,apad,atrim=duration={p['duration']}{processing}[a]"
         )
 
     return args, filters, tracks
@@ -373,6 +424,10 @@ def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=N
         if captions:
             margin = 0.15 if p["height"] > p["width"] else 0.10
             chain += f"[scene];[scene][2:v]overlay=y=H-h-H*{margin}:eof_action=pass"
+        # Reuse the same composite pass as the sheet, before select/tile discard frames.
+        if sheet and product.enabled(p):
+            chain += f",split[stills][scan];[scan]{product.SAMPLE}[pulse];[stills]null"
+            output = [*output, "-map", "[pulse]", "-t", p["duration"], "-f", "rawvideo", "pipe:1"]
         filters = [chain + "," + tail + "[v]"]
         extra, audio = [], []
         if not sheet:
@@ -381,9 +436,9 @@ def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=N
             filters.extend(af)
             if tracks:
                 audio = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
-        ff(*seek, "-i", p["video"], "-f", "concat", "-safe", "1", "-i", playlist,
+        raw = ff(*seek, "-i", p["video"], "-f", "concat", "-safe", "1", "-i", playlist,
            *captions, *extra, "-filter_complex", ";".join(filters), "-map", "[v]", *audio, *output)
-        return bool(audio)
+        return raw if sheet else bool(audio)
 
 
 def render(p, pl):
