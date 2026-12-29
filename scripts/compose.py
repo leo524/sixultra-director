@@ -19,6 +19,7 @@ import camera
 import audit
 import product
 import subtitles
+import work_progress
 from director import active, digest, edit, file, info, pending, read, require, review_scope, run, save
 
 
@@ -38,9 +39,32 @@ def peak(path):
         )
 
 
+# Layers stay reusable when only the soundtrack changes. A single project bed
+# spans every scene. Its identity is included in the proof and published version.
+def music_bed(p):
+    if not p.get("generateBgm"):
+        return None
+    name = "audio/bgm.wav"
+    require(Path(name).is_file(), "已开启背景音乐，请先用 Sound 生成原创配乐并放入 audio/bgm.wav")
+    wav = file(name)
+    with wave.open(str(wav), "rb") as stream:
+        require(stream.getsampwidth() == 2 and stream.getnchannels() in (1, 2)
+                and stream.getnframes() > 0, "配乐需为非静音单声道或立体声 PCM16 WAV")
+        length = stream.getnframes() / stream.getframerate()
+        audible = False
+        while chunk := stream.readframes(65536):
+            if any(chunk):
+                audible = True
+                break
+        require(audible, "背景音乐静音")
+    return dict(file=name, digest=digest([wav]), duration=length)
+
+
 def plan(p):
     require(p["stage"] in ("production", "review") or (p["stage"]=="board" and p.get("trial")), "请在工作台确认分镜")
     fps = float(Fraction(p["fps"]))
+    music = music_bed(p)
+    density = p.get("sfxDensity", "normal")
     jobs = []
     timeline = []
     sounds = []
@@ -84,6 +108,7 @@ def plan(p):
         )
         override = d / "camera.json"
         framing = read(override) if override.is_file() else s.get("camera")
+        require(not p.get("audioOnly") or not framing, "纯音频项目没有原片可供运镜")
         win = camera.aperture(framing, n, fps) if framing else None
         stencil = ""
         if win:
@@ -102,6 +127,12 @@ def plan(p):
         layer = "cache/" + key + ".mov"
         items = []
         for cue in read(audio) if audio.exists() else []:
+            # Untagged cues in existing shots remain essential. Never drop
+            # a product result, opening accent or other required sync point.
+            tier = cue.get("tier", "key")
+            require(tier in ("key", "main", "detail"), "未知音效层级 " + sid)
+            if (tier == "detail" and density != "high") or (tier == "main" and density == "low"):
+                continue
             wav = d / cue["file"]
             require(wav.resolve().is_relative_to(d.resolve()), "音效路径无效")
             offset, length = peak(wav)
@@ -182,11 +213,13 @@ def plan(p):
         signature_data = [signature_data, p["promoVersion"], [s.get("demo") for s in p["scenes"]]]
     if p.get("burnSubtitles"):
         signature_data = [signature_data, subtitles.signature(p)]
+    if music or density != "normal":
+        signature_data = [signature_data, music, density]
     sig = hashlib.sha256(json.dumps(signature_data, sort_keys=True).encode()).hexdigest()
     return dict(
-        jobs=jobs,
+        jobs=jobs, production=p["stage"] == "production",
         timeline=timeline,
-        sounds=sounds,
+        sounds=sounds, music=music,
         signature=sig, scope=scope, changed=changed,
         **{k: p[k] for k in ["revision", "width", "height", "fps"]},
     )
@@ -224,6 +257,8 @@ def check_layers(p, pl):
         )
         sizes = [sum(raw[i : i + 3600]) / 918000 for i in range(0, len(raw), 3600)]
         require(sizes and max(sizes) > 0.0005, "整段没有可见像素 " + s["id"])
+        if p.get("audioOnly"):
+            require(min(sizes) >= .985, "纯音频项目须覆盖整幅画面，请检查透明区域 " + s["id"])
         if kind == "口播贴片":
             require(max(sizes) < 0.985, "贴片出现整屏不透明底色 " + s["id"])
         longest=empty=0
@@ -276,7 +311,7 @@ def opening_pixels(playlist="cache/all.txt"):
 def proof(p, pl):
     save(dict(**pl["scope"], changed=pl["changed"], signature=pl["signature"]), "proof/changes.json")
     check_layers(p, pl)
-    if p.get("category") == "口播":
+    if p.get("category") == "口播" and not p.get("audioOnly"):
         save(camera.rhythm(p, pl["timeline"]), "proof/camera.json")
     # Source contact sheets include each spoken onset, action, measured SFX peak and a reading pose.
     times = set(c["start"] for c in p["cues"])
@@ -318,6 +353,8 @@ def proof(p, pl):
             "fps": p["fps"],
             "frames": frames,
             "sfx": pl["sounds"],
+            "sfxDensity": p.get("sfxDensity", "normal"),
+            "music": pl.get("music"),
             "signature": pl["signature"],
         },
         "proof/beats.json",
@@ -334,7 +371,7 @@ def proof(p, pl):
         sheet=True,
     )
     # Refresh the actual preview soundtrack at the same gain and timing as the final mix.
-    if p["audio"] or pl["sounds"]:
+    if p["audio"] or pl["sounds"] or pl.get("music"):
         args, filters, _ = mix(p, pl, 1)
         ff(
             "-i",
@@ -351,7 +388,7 @@ def proof(p, pl):
     if product.enabled(p):
         study = product.measure(p, pl, pulse)
         study["direction"] = p["ideas"][p["selected"]]["promo"]
-        study["audioDb"] = product.levels("proof/listen.wav") if p["audio"] or pl["sounds"] else []
+        study["audioDb"] = product.levels("proof/listen.wav") if p["audio"] or pl["sounds"] or pl.get("music") else []
         save(study, "proof/product.json")
         report["flags"].extend(study["flags"])
         report["product"] = {k: study[k] for k in ("motionBySecond", "audioDb", "demos")}
@@ -395,7 +432,7 @@ def opening_sound(p, pl, destination=Path("proof/opening-ab.wav")):
     return levels
 
 
-def mix(p, pl, offset, *, master=True):
+def mix(p, pl, offset, *, master=True, start=0):
     args = []
     filters = []
     tracks = ["[0:a:0]"] if p["audio"] else []
@@ -405,6 +442,27 @@ def mix(p, pl, offset, *, master=True):
         filters.append(f"[{j + offset}:a]adelay={ms}:all=1,volume={e['gain']}[s{j}]")
         tracks.append(f"[s{j}]")
 
+    music = pl.get("music") if p.get("generateBgm") else None
+    if music:
+        # Trim before mixing, including non-zero trial offsets. Keep fades
+        # on the film boundaries, not at each scene or preview boundary.
+        length = p["duration"]
+        full = p.get("durationFull", start + length)
+        fade = min(1.2, full / 4)
+        args += ["-stream_loop", "-1", "-ss", start % music["duration"], "-t", length, "-i", music["file"]]
+        idx = offset + len(pl["sounds"])
+        filters.append(f"[{idx}:a]aresample=48000,asetpts=PTS-STARTPTS+{start}/TB,"
+                       f"afade=t=in:d={min(.25,fade)},afade=t=out:st={full-fade}:d={fade},"
+                       "asetpts=PTS-STARTPTS[bed]")
+        if p["audio"]:
+            # Use the original sound as a sidechain only. SFX never duck the voice.
+            filters.extend(["[0:a:0]asplit=2[original][dry]",
+                            f"[dry]apad,atrim=duration={length}[voice]",
+                            "[bed][voice]sidechaincompress=threshold=0.025:ratio=4:attack=15:release=300[bgm]"])
+            tracks[0] = "[original]"
+            tracks.append("[bgm]")
+        else:
+            tracks.append("[bed]")
     if tracks:
         processing = ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000" if master else ""
         filters.append(
@@ -420,7 +478,11 @@ def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=N
     seek = [] if duration is None else ["-ss", start, "-t", duration]
     overlay = "overlay=format=auto" if sheet else "overlay=eof_action=pass"
     with subtitles.track(p, start, duration) as captions:
-        chain = f"[0:v]{camera.filters(p, pl['timeline'])}[base];[base][1:v]{overlay}"
+        if p.get("audioOnly"):
+            # The full-frame shot playlist supplies every pixel. Input 0 has only sound.
+            chain = "[1:v]format=yuv420p"
+        else:
+            chain = f"[0:v]{camera.filters(p, pl['timeline'])}[base];[base][1:v]{overlay}"
         if captions:
             margin = 0.15 if p["height"] > p["width"] else 0.10
             chain += f"[scene];[scene][2:v]overlay=y=H-h-H*{margin}:eof_action=pass"
@@ -431,8 +493,8 @@ def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=N
         filters = [chain + "," + tail + "[v]"]
         extra, audio = [], []
         if not sheet:
-            src = p if duration is None else dict(p, duration=duration)
-            extra, af, tracks = mix(src, pl if sounds is None else dict(sounds=sounds), 3 if captions else 2)
+            src = p if duration is None else dict(p, duration=duration, durationFull=p["duration"])
+            extra, af, tracks = mix(src, pl if sounds is None else dict(pl, sounds=sounds), 3 if captions else 2, start=start)
             filters.extend(af)
             if tracks:
                 audio = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
@@ -458,11 +520,12 @@ def render(p, pl):
                         "跨镜范围内还有未修改的镜头 " + str(sorted(set(targets)-updated)))
     version = uuid.uuid4().hex[:10]
     path = "reviews/" + version + ".mp4"
-    has_audio = composite(
-        p, pl, "cache/all.txt", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-         "-crf", "16", "-movflags", "+faststart", "-t", p["duration"], path],
-    )
+    with work_progress.encode_meter(p) as meter:
+        has_audio = composite(
+            p, pl, "cache/all.txt", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            [*meter, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+             "-crf", "16", "-movflags", "+faststart", "-t", p["duration"], path],
+        )
     v = info(path)
     require(
         abs(v["duration"] - p["duration"]) < 0.1 and v["audio"] == has_audio,
@@ -479,6 +542,8 @@ def render(p, pl):
             changes=dict(**pl["scope"], changed=pl["changed"]),
             id=version,
             burnSubtitles=p.get("burnSubtitles", False),
+            generateBgm=bool(pl.get("music")), music=pl.get("music"),
+            sfxDensity=p.get("sfxDensity", "normal"),
             file=path,
             hashes={i["sid"]: i["key"] for i in pl["timeline"]},
             timeline=pl["timeline"],

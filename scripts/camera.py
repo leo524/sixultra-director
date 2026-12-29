@@ -220,6 +220,44 @@ def capture(p, frame, position, output, size=None, mask=None):
         tmp.unlink(missing_ok=True)
 
 
+def window_mask(spec, width, height, frame):
+    """Static equivalent of window.cjs. No web renderer is needed for a board."""
+    import numpy as np
+    from PIL import Image
+
+    amount = pose(spec["envelope"], frame)[0]
+    origin = spec.get("originBox", [0, 0, 1, 1])
+    x, y, w, h = [(a + (b-a)*amount)*size for a,b,size in
+                  zip(origin, spec["box"], (width, height, width, height))]
+    # Pixel centers match the canvas gradients. Use one axis per edge, not
+    # a full-resolution coordinate mesh per side.
+    xx = np.arange(width, dtype=np.float32) + .5
+    yy = np.arange(height, dtype=np.float32) + .5
+    if spec["mode"] in ("inset", "stack"):
+        # Signed distance to a rounded rectangle, antialiased over one pixel.
+        r = amount * spec["radius"] * min(w, h)
+        dx = np.abs(xx - (x+w/2)) - (w/2-r)
+        dy = np.abs(yy - (y+h/2)) - (h/2-r)
+        alpha = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)[:,None])
+        alpha += np.minimum(np.maximum(dx, dy[:,None]), 0)
+        alpha += .5 - r
+        np.clip(alpha, 0, 1, out=alpha)
+    else:
+        # Canvas interpolates 13 rounded opacity stops and composites the
+        # four paper layers destination-over. Transmittances multiply.
+        stops = np.arange(13)/12
+        opacity = np.floor(127.5*(1+np.cos(np.pi*stops))+.5)/255
+        def visible(distance, size, edge):
+            span = amount * spec["soft"][edge] * size
+            return 1 - np.interp(distance/span, stops, opacity) if span else 1.
+        vx = visible(xx-x, width, 0) * visible(x+w-xx, width, 2)
+        vy = visible(yy-y, height, 1) * visible(y+h-yy, height, 3)
+        alpha = 1 - np.broadcast_to(vx * np.asarray(vy).reshape(-1, 1), (height, width))
+    mask = Image.new("RGBA", (width, height), spec["paper"])
+    mask.putalpha(Image.fromarray(np.rint(alpha*255).astype("uint8")))
+    return mask
+
+
 def storyboard(p, s):
     cam = s["camera"]
     fps = float(Fraction(p["fps"]))
@@ -233,25 +271,22 @@ def storyboard(p, s):
     previews = []
     center = keys[1][0] if len(keys) == 3 else count // 2
     points = {0, center, count - 1}
-    masks = {}
     if win:
-        import tempfile
         for (a,u),(b,v) in zip(win["envelope"],win["envelope"][1:]):
             if u != v:
                 points.update([a,(a+b)//2,b])
-        with tempfile.TemporaryDirectory() as folder:
-            masks = {i: str(Path(folder)/f"{i}.png") for i in points}
-            subprocess.run(["node",str(Path(__file__).with_name("window.cjs"))],
-                input=json.dumps(dict(spec=win,width=p["width"],height=p["height"],items=list(masks.items()))).encode(),check=True)
-            for i in points:
-                frame = Path("boards") / f"ar-{s['id']}-{stamp}-{i}.jpg"
-                if not frame.exists():
-                    capture(p,first+i,pose(keys,i),frame,432,mask=masks[i])
     for i in sorted(points):
         frame = Path("boards") / f"ar-{s['id']}-{stamp}-{i}.jpg"
         state = pose(keys, i)
         if not frame.exists():
-            capture(p, first + i, state, frame, 432)
+            if win:
+                import tempfile
+                with tempfile.TemporaryDirectory() as folder:
+                    mask = Path(folder) / "window.png"
+                    window_mask(win, p["width"], p["height"], i).save(mask, compress_level=1)
+                    capture(p, first + i, state, frame, 432, mask=mask)
+            else:
+                capture(p, first + i, state, frame, 432)
         previews.append(
             {
                 "at": round(i / fps, 3),
@@ -359,7 +394,7 @@ def rhythm(p, timeline):
 
 
 def check_portrait(p, timeline):
-    if p.get("category") != "口播":
+    if p.get("audioOnly") or p.get("category") != "口播":
         return
     import sys
     report = rhythm(p, timeline)

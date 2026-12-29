@@ -89,6 +89,25 @@ class RoughChat(unittest.TestCase):
         self.confirm(retryAttempt=3)
         self.assertEqual(self.send.call_count, 2)
 
+    def test_brief_follows_confirmed_job_and_retry_without_prompt_interpolation(self):
+        brief = "保留切菜声。\n最后一段留两秒。"
+        self.send.side_effect = ["failed", "queued"]
+        self.confirm(roughBrief="  " + brief + "  ")
+        self.confirm(retryAttempt=1, roughBrief="不能覆盖原要求")
+        token = read(self.folder / "job.json")["request"]
+        self.assertEqual(rough_chat.execute(self.folder, token, "status")["roughBrief"], brief)
+        for call in self.send.call_args_list:
+            self.assertIn("roughBrief", call.args[1])
+            self.assertNotIn(brief, call.args[1])
+
+    def test_optional_brief_checked_before_consuming_upload(self):
+        for invalid in ([], "字" * 2001):
+            with self.assertRaises(ValueError):
+                self.confirm(roughBrief=invalid)
+            self.assertFalse(self.folder.exists())
+        self.confirm(roughBrief="   ")
+        self.assertNotIn("roughBrief", self.send.call_args.args[1])
+
     def test_no_processing_wrong_source_or_token(self):
         self.confirm()
         job = read(self.folder / "job.json")
@@ -139,3 +158,82 @@ class RoughChat(unittest.TestCase):
                 run("finish", preview["preview"], "检查")
             publish.assert_not_called()
         self.assertFalse((self.folder / "draft.zip").exists())
+
+    def test_desktop_listens_again_after_adjustment(self):
+        from macos import ear
+        key="a"*32
+        self.server.desktop=SimpleNamespace(submit=lambda *_:dict(status="queued",desktopJob=key), busy="")
+        self.enterContext(patch.object(relay.status, "desktop_lookup", lambda _: "queued", create=True))
+        self.confirm()
+        token=read(self.folder/"job.json")["request"]
+        owner=SimpleNamespace(cancelled=False,append=lambda _:None)
+        heard=[]
+        class Listener:
+            model="test"
+            p=None
+            def __init__(self, owner, path, env, temp):
+                self.temp=temp
+            def start(self):
+                pass
+            def ask(self, prompt, files):
+                data=files[0][0].read_bytes()
+                assert data.startswith(b"RIFF")
+                heard.append(data)
+                if len(heard)==3:
+                    return dict(heard=True,note="复核新接缝",approved=True)
+                cuts=[] if len(heard)==1 else [[0,2,"重启"]]
+                return dict(heard=True,note="听到重启",decisions=dict(cuts=cuts,fixes=[]))
+        words=[[i*.2+.1,i*.2+.25,c] for i,c in enumerate("今天今天我们来介绍一个简单的剪辑方法")]
+        signal=np.sin(np.arange(96000)*.13).astype(np.float32)
+        with patch.object(ear,"Listener",Listener), patch.object(speech,"recognize",return_value=([[.1,3.65]],words,signal)), patch.object(speech,"video_info",return_value=self.media), patch.object(rough_studio,"publish") as publish:
+            ear.run(owner,"unused",{},self.folder,key,token)
+            publish.assert_called_once()
+            self.assertEqual(publish.call_args.args[3]["audioReview"]["round"],2)
+        self.assertEqual(len(heard),3)
+        self.assertNotEqual(heard[1],heard[2])
+        self.assertEqual(heard[2],(self.folder/"analysis/listen.wav").read_bytes())
+
+    def test_desktop_resume_requires_audio_proof(self):
+        sent = []
+        def submit(folder, message):
+            sent.append(message)
+            return dict(status="queued",desktopJob=str(len(sent)))
+        self.server.desktop = SimpleNamespace(submit=submit, busy="")
+        receipts = {"1":"queued", "2":"queued"}
+        self.enterContext(patch.object(relay.status, "desktop_lookup", receipts.get, create=True))
+        self.confirm()
+        token = read(self.folder/"job.json")["request"]
+        words = [[i*.2+.1, i*.2+.25, c] for i,c in enumerate("今天我们来介绍一个简单的剪辑方法")]
+        with patch.object(speech, "recognize", return_value=([[.1,3.5]],words,np.zeros(96000,dtype=np.float32))) as transcribe, patch.object(speech, "video_info",return_value=self.media):
+            rough_chat.execute(self.folder,token,"analyze")
+            receipts["1"]="failed"
+            self.assertTrue(rough_studio.status(self.folder)["canResume"])
+            self.confirm(retryAttempt=1,resumeStage="checking")
+            self.confirm(retryAttempt=0,resumeStage="editing")
+            self.assertEqual(len(sent),1)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda _:self.confirm(retryAttempt=1,resumeStage="editing"),range(2)))
+            self.assertEqual(len(sent),2)
+            self.assertIn("禁止 analyze",sent[-1])
+            self.assertIn("relayAttempt 为 2",sent[-1])
+            transcribe.assert_called_once()
+        preview=rough_chat.execute(self.folder,token,"preview")["preview"]
+        with patch.object(rough_studio,"publish") as publish:
+            with self.assertRaises(ValueError):
+                rough_chat.execute(self.folder,token,"finish",preview,"无报告")
+            audit=dict(job="1",model="test",original=["听首尾"],after=["核对接缝"],sourceParts=1,previewParts=1,round=1,preview=preview)
+            report=self.folder/"analysis/audio-review.json"
+            save(audit,report)
+            with self.assertRaises(ValueError):
+                rough_chat.execute(self.folder,token,"finish",preview,"其他任务")
+            save(dict(audit,job="2",preview="stale"),report)
+            with self.assertRaises(ValueError):
+                rough_chat.execute(self.folder,token,"finish",preview,"旧预览")
+            save(dict(audit,job="2",after=["  "]),report)
+            with self.assertRaises(ValueError):
+                rough_chat.execute(self.folder,token,"finish",preview,"无复听记录")
+            publish.assert_not_called()
+            save(dict(audit,job="2"),report)
+            rough_chat.execute(self.folder,token,"finish",preview,"通过")
+            publish.assert_called_once()
+            self.assertEqual(publish.call_args.args[3]["audioReview"]["model"],"test")

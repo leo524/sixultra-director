@@ -164,6 +164,8 @@ def edit(expected=None):
         # Retire legacy delivery locks only when a normal project edit succeeds.
         p.pop("exportRequest", None)
         p["revision"] += 1
+        if p.get("stageReturn", {}).get("revision") != p["revision"]:
+            p.pop("stageReturn", None)
         save(p)
 
 
@@ -213,14 +215,19 @@ def frame(media, t, dest, width=960):
 
 def init(a):
     src = Path(a.video).resolve()
-    data = info(src)
+    ratio = getattr(a, "audio_ratio", None)
+    if ratio:
+        from narration import audio_info
+        data = audio_info(src, ratio)
+    else:
+        data = info(src)
     dur = data["duration"]
     require(
-        dur > 0 and src.suffix.lower() in [".mp4", ".mov", ".mkv", ".webm", ".m4v"],
+        dur > 0 and (ratio or src.suffix.lower() in [".mp4", ".mov", ".mkv", ".webm", ".m4v"]),
         "需要有效视频文件",
     )
     srt = Path(a.srt).resolve() if a.srt else None
-    rows = list(parse_srt(srt) if srt else transcribe(src, a.model))
+    rows = list(parse_srt(srt) if srt else transcribe(getattr(a, "speech", None) or src, a.model))
     cues = []
     for start, end, text in rows:
         require(
@@ -260,18 +267,21 @@ def init(a):
         ),
         encoding="utf8",
     )
-    for i in range(6):
+    for i in range(0 if ratio else 6):
         frame(vid, min(max(0, dur - 2 / float(Fraction(data["fps"]))), dur * (i + 0.5) / 6), f"input/sample-{i + 1}.jpg", 640)
     save(
         dict(
             title=a.title or src.stem,
             category=a.category,
             **({"promoVersion": 1} if a.category == product.CATEGORY else {}),
-            slots=SLOTS[a.category].split(),
+            slots=(SLOTS[a.category].replace("人物贴片", "信息图解").replace("轻量贴片 组合贴片", "重点提炼 图文组合")
+                   if ratio else SLOTS[a.category]).split(),
             video=vid,
             **data,
             cues=cues,
             burnSubtitles=False,
+            generateBgm=False,
+            sfxDensity="normal",
             autoSrt=not srt,
             revision=0,
             stage="analysis",
@@ -369,6 +379,9 @@ def board(raw, expected=None):
             require(
                 s["kind"] in KINDS and s["description"].strip(), "画面形式或说明缺失"
             )
+            if p.get("audioOnly"):
+                require(s["kind"] in ("原创动画", "素材包装") and "camera" not in s,
+                        "纯音频项目请设计完整画面，不能使用真人底片或人物窗口 " + sid)
             start = s["start"] = float(s["start"])
             end = s["end"] = float(s["end"])
             require(
@@ -443,6 +456,9 @@ def event(p, a):
     op = a["op"]
     stage = p["stage"]
     require(op not in ("export", "cancelExport"), "审阅页已改为直接下载成片，请刷新页面")
+    if op in ("rollback", "undoRollback"):
+        import rewind
+        return rewind.change(p, a)
     if op == "reopenIdeas":
         require(stage == "ideas" and p.get("ideaSubmission"), "没有已提交的创意意见")
         p.pop("ideaSubmission")
@@ -487,9 +503,21 @@ def event(p, a):
     elif op == "choose":
         require(stage == "ideas" and a["choice"] in (0, 1), "请先导入提案")
         require(not pending(p), "请先处理修改意见")
+        if p.get("replanFrom"):
+            import rewind
+            rewind.start_direction(p)
         p.update(selected=a["choice"], stage="directed")
         for d in ["shots", "proof"]:
             (root() / d).mkdir(exist_ok=True)
+    elif op in ("setBgm", "setSfxDensity"):
+        require(stage == "board" and p["scenes"] and not p["active"],
+                "只能在分镜确认前设置声音")
+        if op == "setBgm":
+            require(type(a.get("enabled")) is bool, "请明确选择是否生成背景音乐")
+            p["generateBgm"] = a["enabled"]
+        else:
+            require(a.get("density") in ("low", "normal", "high"), "请选择音效节奏")
+            p["sfxDensity"] = a["density"]
     elif op == "setSubtitles":
         require(stage == "board" and p["scenes"] and not p["active"],
                 "只能在分镜确认前设置字幕")
@@ -636,6 +664,8 @@ def main():
             s.add_argument("video")
             s.add_argument("--category", required=True, choices=SLOTS)
             s.add_argument("--srt")
+            s.add_argument("--audio-ratio")
+            s.add_argument("--speech")
             s.add_argument("--model", default="small")
             s.add_argument("--title")
         if name in ("captions", "ideas", "board"):
@@ -726,7 +756,11 @@ def main():
                 **({"promoVersion": 1, "slots": p["slots"]} if product.enabled(p) else {}),
                 "creative": p.get("creative"),
                 "burnSubtitles": p.get("burnSubtitles", False),
+                "generateBgm": p.get("generateBgm", False),
+                "sfxDensity": p.get("sfxDensity", "normal"),
                 "proposal": p.get("proposal"),
+                "audioOnly": p.get("audioOnly", False),
+                "narration": p.get("narration"),
                 "ideaSubmission": p.get("ideaSubmission"),
                 "lastDelivery": p.get("lastDelivery"),
                 "boardSubmission": p.get("boardSubmission"),

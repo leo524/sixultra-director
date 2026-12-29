@@ -2,12 +2,14 @@
 /*
 !/.gitignore
 !/README.md
+!/CHANGELOG.md
 !/SKILL.md
 !/requirements.txt
 !/scripts/
 !/assets/
 !/references/
 !/tests/
+!/macos/
 /scripts/*
 !/scripts/*.py
 !/scripts/*.cjs
@@ -23,6 +25,7 @@
 !/references/*.md
 /tests/*
 !/tests/test_*.py
+!/tests/*.test.cjs
 __pycache__/
 *.py[cod]
 .DS_Store

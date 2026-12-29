@@ -33,7 +33,7 @@ function proposalDetails() {
 function projectIntro() {
   return (
     '<section class="startPanel"><h1>' +
-    esc(p.title) +
+    esc(displayProjectTitle(p.title)) +
     '</h1><p class="muted">' +
     esc(p.category) +
     "　·　" +
@@ -46,24 +46,28 @@ function projectIntro() {
     p.cues.length +
     " 条字幕" +
     (p.autoSrt ? "（自动识别，待校对）" : "") +
-    '</p><div class="sampleGrid">' +
-    Array.from({ length: 6 }, (_, i) =>
-      img("input/sample-" + (i + 1) + ".jpg"),
-    ).join("") +
-    '</div><h2>视频和字幕已就绪</h2><p class="tip">' +
-    esc(notice()) + "</p>" + retryButton() + proposalDetails() +
+    '</p>' + (proofPending() ? taskNotice() : p.audioOnly ? '<h2>音频和字幕已就绪</h2>' :
+      '<div class="sampleGrid">' + Array.from({length:6}, (_,i)=>img("input/sample-"+(i+1)+".jpg")).join("") +
+      '</div><h2>' + (p.narration ? '视频、配音和字幕已就绪' : '视频和字幕已就绪') + '</h2>') +
+    (p.narration || p.audioOnly ? '<audio controls preload="metadata" src="'+esc(p.video)+'"></audio>' : '') +
+    (proofPending() ? "" : '<p class="tip">' + esc(notice()) + "</p>") + retryButton() + proposalDetails() +
     "</section>"
   );
 }
 function templateBlocked() {
   return Boolean(submitting || p.reviewSubmission || pending().length);
 }
-function reviewTools(v) {
+function downloadFilm(v,secondary=false) {
   // Link directly to the edition in the player. Downloading never posts an action.
   const film = v.file.split("/").map(encodeURIComponent).join("/");
+  return `<a class="${secondary?"getCaptions extraDownload":"getFilm"}" ${secondary&&!templateBlocked()?"hidden":""} href="${esc(film)}?download=1" download="成片.mp4"
+    title="下载正在播放的版本 ${esc(v.id)}（MP4）">${ic("download")}下载成片</a>`;
+}
+function reviewTools(v) {
   return (
     '<div class="row split reviewTools"><div class="reviewVersion"><span class="muted">审阅版　' +
     esc(v.id) + (v.burnSubtitles ? " · 含字幕" : "") +
+    (v.generateBgm ? " · 含配乐" : "") + (rhythms[v.sfxDensity] ? " · " + rhythms[v.sfxDensity] + "音效" : "") +
     '</span><button type="button" class="auditLink" data-act="audit" aria-haspopup="dialog" title="查看本版的导演自审记录">' +
     '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
     '<rect x="3" y="2" width="14" height="16" rx="2"/><path d="M7 6h6M7 11l2 2 4-4"/></svg>' +
@@ -75,8 +79,7 @@ function reviewTools(v) {
       : "") +
     ">存为灵感模板</button>" +
     '<a class="getCaptions" href="input/captions.srt?download=1" download="字幕.srt">下载字幕</a>' +
-    '<a class="getFilm" href="' + esc(film) + '?download=1" download="成片.mp4" title="下载正在播放的版本 ' +
-    esc(v.id) + '（MP4）">' + ic("download") + '下载成片</a></div></div>'
+    downloadFilm(v,true) + '</div></div>'
   );
 }
 async function postTool(endpoint, params) {
@@ -176,8 +179,8 @@ function trialDialog() {
        `<option value="${first + i}" ${i ? "" : "selected"}>${i ? "连续 " + (i + 1) + " 镜" : "当前单镜"} · ${shots[first].id}${i ? " – " + s.id : ""}</option>`,
    )
    .join("")}</select>
- <button class="outline" id="blocking">看走位</button><button class="primary" id="sample">试制动效与声音</button></div>
- <div id="screening"></div><p class="tip" id="trialMsg">走位预览对照原片与分镜，按时间显示动作。试制会单独生成所选范围的动效和声音，停在分镜确认。</p></div>`);
+ <button class="outline" id="blocking">${p.audioOnly?"听旁白看分镜":"看走位"}</button><button class="primary" id="sample">试制动效与声音</button></div>
+ <div id="screening"></div><p class="tip" id="trialMsg">${p.audioOnly?"跟随旁白切换分镜。":"走位预览对照原片与分镜，按时间显示动作。"}试制会单独生成所选范围的动效和声音，停在分镜确认。</p></div>`);
   const box = $("#screening"),
     message = $("#trialMsg"),
     selector = $("#range");
@@ -212,10 +215,12 @@ function trialDialog() {
     };
     if (!layout) $("#sample").disabled = true;
     message.textContent = layout ? "正在读取原片…" : "正在检查预演版本…";
+    WorkUI.meter(message,"准备预演");
     try {
       const r = await postTool("preview", opts);
       if (current !== serial) return;
       if (layout) {
+        message.querySelector(".taskMeter")?.remove();
         box.innerHTML =
           '<div class="monitor"><div><canvas></canvas><small>原片走位 · 原声</small></div><div><img alt="分镜参考图"><small>分镜参考图</small></div></div><video hidden playsinline></video><div class="row"><button class="outline" id="toggle">播放</button><input aria-label="走位时间" type="range" step="0.01"><time></time></div>';
         const video = box.querySelector("video"),
@@ -224,6 +229,10 @@ function trialDialog() {
           slider = box.querySelector("input"),
           toggle = $("#toggle"),
           clock = box.querySelector("time");
+        if (p.audioOnly) {
+          canvas.parentElement.hidden=true;
+          img.parentElement.style.gridColumn="1 / -1";
+        }
         const layer = document.createElement("canvas"),
           w = (canvas.width = layer.width = Math.min(760, p.width)),
           h =
@@ -254,7 +263,7 @@ function trialDialog() {
             spec = curve.aperture;
           ctx.fillStyle = "#101217";
           ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(
+          if (!p.audioOnly) ctx.drawImage(
             video,
             ((1 - z) / 2 + x / 100) * w,
             ((1 - z) / 2 + y / 100) * h,
@@ -312,7 +321,7 @@ function trialDialog() {
         clearInterval(poll);
         box.innerHTML =
           '<video controls playsinline src="' + esc(url) + '"></video>';
-        message.textContent = "试制片段已就绪。项目仍在分镜确认阶段。";
+        message.textContent = "试制片段 100% · 已就绪。项目仍在分镜确认阶段。";
         $("#sample").disabled = false;
       };
       if (r.url) return show(r.url);
@@ -322,18 +331,36 @@ function trialDialog() {
         $("#sample").textContent = "重试发送";
         return;
       }
+      if (WorkUI.active(r.status)) {
+        const range = opts.mode === "opening" ? shots.filter(s=>s.start < 12) : shots.slice(first,opts.last+1);
+        WorkUI.show(box,"准备动效预演",proofPictures(range.map(s=>s.image)),
+          "所选分镜 · 校样示意","等待试制片段",p.width/p.height,
+          {progress:{percent:10,estimated:true,label:"预演任务已提交"}});
+      }
       poll = setInterval(async () => {
         try {
           const res = await fetch("sample?key=" + r.key);
           if (current !== serial) return;
           if (!res.ok) {
             clean();
+            box.replaceChildren();
             message.textContent = "分镜已更新，刷新后重新选择。";
             return;
           }
           const next = await res.json();
-          if (next.url && current === serial) show(next.url);
-        } catch {}
+          if (current !== serial) return;
+          if (next.url) return show(next.url);
+          if (["failed","offline","unknown"].includes(next.status)) {
+            clearInterval(poll);
+            box.replaceChildren();
+            message.textContent = relayMessage(next.status,"");
+            $("#sample").disabled = next.status==="unknown";
+            return;
+          }
+          WorkUI.update(box,next.progress);
+        } catch {
+          if (current === serial) message.textContent="暂时无法读取预演进度，正在重新连接。";
+        }
       }, 3500);
     } catch (e) {
       if (current === serial) {
@@ -366,8 +393,10 @@ function parameterSummary(spec) {
 async function templateReview(version) {
   if (templateBlocked()) return toast("请先处理本轮审片意见。");
   const binding = {revision:p.revision, version:version.id};
-  modal('<div class="projectDetails" id="preparingTemplate"><h2>存为灵感模板</h2><p class="tip">正在从本版分镜、构图和音效中提取组件…</p></div>');
+  modal('<div class="projectDetails" id="preparingTemplate"><h2>存为灵感模板</h2><div class="tip">正在从本版分镜、构图和音效中提取组件…</div></div>');
   const loader = $("#preparingTemplate");
+  WorkUI.show(loader.querySelector(".tip"),"提取公共组件",proofPictures(p.scenes.map(s=>s.image)),
+    "本版分镜 · 校样示意","正在整理构图、动效与声音",p.width/p.height);
   let draft;
   try {
     draft = await postTool("template-draft", binding);
@@ -475,6 +504,7 @@ async function templateReview(version) {
     saving=true;
     panel.querySelectorAll("button,input,textarea").forEach(el=>el.disabled=true);
     result.textContent="正在保存模板和本机预览…";
+    WorkUI.meter(result,"保存模板");
     try {
       const r=await postTool("template",body);
       const title=r.duplicate ? "该版本已收录" : "模板已保存";
@@ -492,6 +522,31 @@ async function templateReview(version) {
 }
 
 // Cover requests live outside project revisions. Poll only this dialog, never the review editor.
+const coverGroups = {materials:"植入素材", references:"参考图片"};
+const coverImages = ".jpg,.jpeg,.png,.webp,.gif,.heic,.heif";
+const coverCite = Resources.install("#coverIdea", area => area.form.coverResources());
+function coverPicker(group) {
+  const label = coverGroups[group];
+  return `<section class="coverPicker" data-group="${group}" aria-label="${label}" tabindex="0">
+    <div class="coverPickerHead"><b>${label}</b><small></small>
+      <button type="button" data-pick="images" aria-label="添加${label}" title="可多选，也可拖入或粘贴图片">＋ 添加图片</button>
+      <button type="button" data-pick="directory" aria-label="添加${label}文件夹">文件夹</button>
+    </div>
+    <p>${group==="materials" ? "放进封面的图片，如人物、产品或截图" : "仅参考风格、构图或字体，不直接入画"}</p>
+    <input type="file" hidden multiple accept="${coverImages}" data-kind="images">
+    <input type="file" hidden multiple webkitdirectory data-kind="directory">
+    <div class="coverThumbs"></div><div class="coverHint" role="status"></div>
+  </section>`;
+}
+
+// Both new uploads and saved snapshots use a stable id. File paths are resolved by the server.
+function coverBindings(b) {
+  const keys = Object.fromEntries(Object.keys(coverGroups).flatMap(g =>
+    (b[g] || []).map(a=>[a.file,a.id])));
+  return Object.fromEntries(Object.entries(b.mentions || {}).map(([label,value]) =>
+    [label, Array.isArray(value) ? value.map(k=>keys[k]) : keys[value]]));
+}
+
 function coverDialog(version) {
   const ratios = ["3:4", "9:16", "4:3"];
   const focuses = {person:"人物占比大", materials:"素材占比大"};
@@ -499,6 +554,7 @@ function coverDialog(version) {
   const samples = scenes.length ? scenes.map(s => s.image) : p.scenes.map(s => s.image).filter(Boolean);
   const examples = samples.length ? [0.22, 0.72].map(f => samples[Math.floor(samples.length * f)]) :
     ["input/sample-2.jpg", "input/sample-5.jpg"];
+  const backdrop=p.audioOnly ? esc(examples[0]) : "input/sample-3.jpg";
   modal(`<section class="coverPanel" aria-labelledby="coverHeading">
     <h2 id="coverHeading">生成封面</h2>
     <div class="coverLayout">
@@ -519,14 +575,19 @@ function coverDialog(version) {
         <label>主标题<textarea class="formfield" name="title" required maxlength="120" rows="2" placeholder="输入主标题，可换行"></textarea></label>
         <label>副标题 <small>选填</small><input class="formfield" name="subtitle" maxlength="120" placeholder="补充一句关键信息"></label>
         <label>标签 <small>选填，用顿号分隔</small><input class="formfield" name="tags" maxlength="240" placeholder="人工智能、效率、实测"></label>
+        <div class="coverIdeaTitle"><label for="coverIdea">创意想法 <small>选填</small></label>
+          <button type="button" id="coverCite">@ 引用图片</button></div>
+        <textarea id="coverIdea" class="formfield" name="idea" rows="3" maxlength="6000"
+          placeholder="例如，人物抠图放右边，左边放产品，参考图只借鉴标题排版。输入 @ 选择图片。"></textarea>
       </form>
       <div class="coverSide">
-        <div class="coverWell"><div class="coverArt">
-          <img class="coverPhoto" alt="视频取景示意" src="input/sample-3.jpg">
+        <div class="coverWell"><div class="coverProof proofMini"></div><div class="coverArt">
+          <img class="coverPhoto" alt="视频取景示意" src="${backdrop}">
           <div class="coverExamples" aria-hidden="true"></div>
           <div class="coverInk"><div></div><b></b><span></span></div>
         </div></div>
         <div id="coverCaption"></div>
+        ${Object.keys(coverGroups).map(coverPicker).join("")}
       </div>
     </div>
     <div class="coverFoot"><p role="status" id="coverStatus"></p>
@@ -537,15 +598,104 @@ function coverDialog(version) {
   const panel = $(".coverPanel"), form = $("#coverForm"), controls = form.elements,
     art = $(".coverArt"), picture = $(".coverPhoto"), caption = $("#coverCaption"),
     status = $("#coverStatus"), make = $("#makeCover"), past = $("#pastCovers");
+  if (p.audioOnly) controls.namedItem("focus").value="materials";
   let history = [], selectedId, initialized = false, touched = false, posting = false, timer, sequence = 0;
+  const groups = Object.keys(coverGroups), uploads = new Set();
+  let reserved = 0;
+  let images = {materials:[],references:[]}, refs = {}, closed = false;
+  form.coverResources = () => ({refs, items:groups.flatMap(g =>
+    images[g].map(a=>({...a,source:coverGroups[g]})))});
+  $("#coverCite").onclick = () => coverCite(controls.idea);
+  const preview = a => a.thumb || "/staged-reference/"+a.token+"/thumb";
+  function drawGroup(g) {
+    const section = panel.querySelector('[data-group="'+g+'"]');
+    section.querySelector("small").textContent = images[g].length || "";
+    section.querySelector(".coverThumbs").innerHTML = images[g].map((a,i)=>{
+      const name = esc(Resources.path(a));
+      return `<div><a href="${esc(a.file || "/staged-reference/"+a.token)}" target="_blank" rel="noopener" title="${name}">
+        <img src="${esc(preview(a))}" alt="${name}"></a>
+        <button type="button" data-remove="${i}" aria-label="移除${name}">×</button></div>`;
+    }).join("");
+  }
+  function forget(a) { if (!a.file) Resources.forget(a.token); }
+  for (const g of groups) {
+    const box = panel.querySelector('[data-group="'+g+'"]'), hint = box.querySelector(".coverHint");
+    async function add(files,entries) {
+      if (posting || uploads.has(g) || closed) return;
+      touched = true;
+      uploads.add(g);
+      hint.textContent = "正在读取图片…";
+      WorkUI.meter(hint,"读取图片");
+      paintCover();
+      let remaining = 0;
+      try {
+        const {chosen,skipped} = await Resources.collect(files,entries,images[g],coverImages);
+        if (closed) return;
+        if (images.materials.length + images.references.length + reserved + chosen.length > 200)
+          throw Error("植入素材和参考图片合计最多 200 张。");
+        remaining = chosen.length;
+        reserved += remaining;
+        let done = 0;
+        for (const {file,relative} of chosen) {
+          hint.textContent = "正在上传 "+(++done)+" / "+chosen.length;
+          WorkUI.meter(hint,"上传图片",done-1,chosen.length);
+          const item = await Resources.stage(file,relative,{cover:true});
+          if (closed) return forget(item);
+          images[g].push(item);
+          remaining--;
+          reserved--;
+          selectedId = null;
+          drawGroup(g);
+        }
+        hint.textContent = skipped ? "已跳过 "+skipped+" 个重复或不支持的文件" : "";
+      } catch(e) { hint.textContent = e.message; }
+      finally { reserved -= remaining; uploads.delete(g); if (!closed) paintCover(); }
+    }
+    box.onchange = e => {
+      if (e.target.files?.length) add(Array.from(e.target.files));
+      e.target.value = "";
+    };
+    box.onclick = e => {
+      const {pick,remove} = e.target.dataset;
+      if (posting || uploads.has(g)) return;
+      if (pick) box.querySelector('[data-kind="'+pick+'"]').click();
+      if (remove !== undefined) {
+        const [a] = images[g].splice(Number(remove),1);
+        Resources.remove(refs,[a],[controls.idea]);
+        forget(a);
+        hint.textContent = "";
+        touched = true;
+        selectedId = null;
+        drawGroup(g);
+        paintCover();
+      }
+    };
+    for (const type of ["dragover","dragleave","drop","paste"]) box.addEventListener(type, e=>{
+      if (type==="dragleave") {
+        if (!box.contains(e.relatedTarget)) box.classList.remove("dragging");
+        return;
+      }
+      const data = e.dataTransfer || e.clipboardData;
+      if (!data.types.includes("Files")) return;
+      e.preventDefault();
+      box.classList.toggle("dragging",type==="dragover");
+      if (type!=="dragover") add(Array.from(data.files),Resources.entriesOf(data));
+    });
+  }
   const brief = () => ({
     ratio: controls.ratio.value, focus: controls.namedItem("focus").value,
     title: controls.namedItem("title").value.trim(),
     subtitle: controls.subtitle.value.trim(),
+    idea: controls.idea.value.trim(),
+    mentions: Resources.used(refs,controls.idea.value),
+    materials: images.materials.map(a=>a.token),
+    references: images.references.map(a=>a.token),
     tags: [...new Set(controls.tags.value.split(/[、，,]/).map(v=>v.trim()).filter(Boolean))],
   });
   const match = b => history.find(({brief:x}) => (x.focus || "person")===b.focus && x.ratio===b.ratio && x.title===b.title &&
-    x.subtitle===b.subtitle && JSON.stringify(x.tags)===JSON.stringify(b.tags));
+    x.subtitle===b.subtitle && JSON.stringify(x.tags)===JSON.stringify(b.tags) &&
+    (x.idea || "")===b.idea && groups.every(g=>JSON.stringify((x[g]||[]).map(a=>a.id))===JSON.stringify(b[g])) &&
+    JSON.stringify(coverBindings(x))===JSON.stringify(b.mentions));
   const failed = h => h?.stage==="queued" && canSend(h.status);
   const running = h => h && !failed(h) && !["ready","failed"].includes(h.stage);
   function restore(b) {
@@ -554,6 +704,14 @@ function coverDialog(version) {
     controls.namedItem("title").value = b.title;
     controls.subtitle.value = b.subtitle;
     controls.tags.value = b.tags.join("、");
+    controls.idea.value = b.idea || "";
+    refs = coverBindings(b);
+    for (const g of groups) {
+      images[g].forEach(forget);
+      images[g] = (b[g] || []).map(a=>({...a,token:a.id}));
+      drawGroup(g);
+      panel.querySelector('[data-group="'+g+'"] .coverHint').textContent = "";
+    }
   }
   function paintCover() {
     const b = brief(), latest = match(b), job = history.find(h=>h.id===selectedId) ||
@@ -562,10 +720,13 @@ function coverDialog(version) {
     art.dataset.ratio = b.ratio;
     art.dataset.focus = b.focus;
     const strip = $(".coverExamples");
-    if (material && !ready && !strip.childElementCount)
-      strip.innerHTML = examples.map(path => img(path)).join("");
+    const candidates = images.materials.length ? images.materials.slice(0,2).map(preview) : examples;
+    if (material && !ready && strip.dataset.photos!==JSON.stringify(candidates)) {
+      strip.dataset.photos = JSON.stringify(candidates);
+      strip.innerHTML = candidates.map(path => '<img alt="" src="'+esc(path)+'">').join("");
+    }
     art.classList.toggle("finished", ready);
-    const src = ready ? job.url : job?.still || "input/sample-3.jpg";
+    const src = ready ? job.url : images.materials.length ? candidates[0] : job?.still || backdrop;
     if (picture.getAttribute("src") !== src) picture.src = src;
     picture.alt = ready ? b.title : "视频取景示意";
     $(".coverInk b").textContent = b.title || "主标题";
@@ -574,17 +735,32 @@ function coverDialog(version) {
     $(".coverInk b").style.fontSize = (b.title.length>28 ? 6 : b.title.length>13 ? 8 : 10)+"cqw";
     caption.innerHTML = ready ?
       `<a href="${job.url}?download=1" download>${ic("download")} 下载封面 · ${job.size.join(" × ")}</a>` :
-      job?.still ? "已选视频帧 · 排版示意" : material ? "构图示意 · 用分镜图预览素材位置" : "构图示意 · 生成时自动挑选视频帧";
+      images.materials.length ? "植入素材 · 排版示意" : job?.still ? "已选视频帧 · 排版示意" : material ? "构图示意 · 用分镜图预览素材位置" : "构图示意 · 生成时自动挑选视频帧";
     const progress = {sampling:"正在提取候选画面…", choosing:material ? "正在挑选案例和演示画面…" : "正在对比人像清晰度、表情和构图…",
       designing:"已选中 "+tm(job?.selection?.at || 0)+" 处的画面，正在设计封面…",
-      ready:job?.brief.focus ? "封面已生成，可下载原图。" : "旧版封面未记录构图。重新生成时会使用上方选择。", failed:job?.error,
+      ready:job?.brief.focus ? "封面生成 100% · 可下载原图。" : "旧版封面未记录构图。重新生成时会使用上方选择。", failed:job?.error,
       queued:relayMessage(job?.status, "等待智能选帧。")};
     status.textContent = posting ? "正在发送到原对话…" : !initialized ? "正在读取封面记录…" :
       p.reviewSubmission ? "成片正在修订，新版就绪后可生成封面。" :
       progress[job?.stage] || (material ? "突出片中的案例和演示细节，人物缩小辅助。" : "突出人物表情和手势，保留原片中的真实形象。");
+    const proof = panel.querySelector(".coverProof");
+    const working = running(job) && (job.stage !== "queued" || WorkUI.active(job.status));
+    if (working) {
+      const sources = job.still ? [job.still] : images.materials.length ?
+        images.materials.slice(0,6).map(preview) : p.audioOnly ? samples : [backdrop,...examples];
+      WorkUI.show(proof,"生成封面",sources.map(src=>({src})),
+        job.still ? "已选帧 · 校样示意" : "素材校样示意",
+        ({queued:"等待选帧",sampling:"提取候选画面",choosing:"对比构图",designing:"设计封面"})[job.stage],
+        b.ratio==="4:3" ? 4/3 : b.ratio==="9:16" ? 9/16 : 3/4,
+        {mode:"cover",title:b.title,subtitle:b.subtitle,progress:job.progress || {percent:0,estimated:true}});
+    } else proof.replaceChildren();
+    if (posting || !initialized) WorkUI.meter(status,"准备封面");
     make.textContent = failed(latest) ? "重新发送到对话" : running(latest) ? "等待生成" :
       ready ? "再生成一张" : latest?.stage==="failed" ? "重试生成" : "发送到对话生成";
-    make.disabled = !initialized || posting || !!p.reviewSubmission || !b.title || running(latest);
+    make.disabled = !initialized || posting || !!uploads.size || !!p.reviewSubmission || !b.title || running(latest);
+    form.inert = posting;
+    for (const box of panel.querySelectorAll(".coverPicker"))
+      for (const button of box.querySelectorAll("button")) button.disabled = posting || uploads.has(box.dataset.group);
   }
   function display(items) {
     history = items;
@@ -595,24 +771,23 @@ function coverDialog(version) {
     initialized = true;
     paintCover();
     past.innerHTML = items.length ? '<h3>本版封面</h3>'+items.map((item,i)=>
-      `<div><button type="button" data-brief="${i}"><span>${item.brief.ratio} · ${focuses[item.brief.focus] || "旧版"}</span>
+      `<div><button type="button" data-brief="${i}" title="${esc(item.brief.idea || item.brief.title)}"><span>${item.brief.ratio} · ${focuses[item.brief.focus] || "旧版"}</span>
         <b>${esc(item.brief.title)}</b></button>${item.url ?
           `<a href="${item.url}" target="_blank" rel="noopener">查看</a><a href="${item.url}?download=1" download>下载</a>` :
-          `<small>${running(item) ? "处理中" : "待重试"}</small>`}</div>`).join("") : "";
+          `<small>${item.stage==="queued" && item.status==="unknown" ? "待核实" : running(item) ? "处理中" : "待重试"}</small>`}</div>`).join("") : "";
     clearTimeout(timer);
     if (items.some(running)) timer = setTimeout(refresh, 2500);
   }
   async function refresh() {
-    if (!panel.isConnected || posting) return;
+    if (closed || !panel.isConnected || posting) return;
     const seq = ++sequence;
     try {
-      const response = await fetch("cover-status?version="+encodeURIComponent(version.id), {cache:"no-store"});
-      if (!response.ok) throw Error("无法读取本版封面，请刷新后再试。");
-      const items = await response.json();
-      if (panel.isConnected && seq===sequence) display(items);
+      const items = await WorkUI.readStatus("cover-status?version="+encodeURIComponent(version.id));
+      if (!closed && panel.isConnected && seq===sequence) display(items);
     } catch(e) {
-      if (panel.isConnected && seq===sequence) {
-        status.textContent = e.message;
+      if (!closed && panel.isConnected && seq===sequence) {
+        panel.querySelector(".coverProof").replaceChildren();
+        status.textContent = "暂时无法同步封面，5 秒后重试。";
         make.disabled = true;
         timer = setTimeout(refresh,5000);
       }
@@ -620,7 +795,7 @@ function coverDialog(version) {
   }
   past.onclick = e => {
     const btn=e.target.closest("button[data-brief]");
-    if (!btn || posting) return;
+    if (!btn || posting || uploads.size) return;
     touched=true;
     const item = history[Number(btn.dataset.brief)];
     selectedId = item.id;
@@ -647,17 +822,25 @@ function coverDialog(version) {
     try {
       const item = await postTool("cover",body);
       posting=false;
-      if (panel.isConnected) display([item,...history.filter(h=>h.id!==item.id)]);
+      if (panel.isConnected && !closed) {
+        restore(item.brief);
+        selectedId=item.id;
+        display([item,...history.filter(h=>h.id!==item.id)]);
+      }
       else toast(relayMessage(item.status, "可在「生成封面」查看进度。"));
     } catch(err) {
       posting=false;
-      if (!panel.isConnected) return;
+      if (closed || !panel.isConnected) return;
       paintCover();
       status.textContent=err.message;
       timer=setTimeout(refresh,4000);
     }
   };
-  $("dialog").addEventListener("close",()=>clearTimeout(timer),{once:true});
+  $("dialog").addEventListener("close",()=>{
+    closed=true;
+    clearTimeout(timer);
+    if (!posting) groups.forEach(g=>images[g].forEach(forget));
+  },{once:true});
   paintCover();
   refresh();
 }

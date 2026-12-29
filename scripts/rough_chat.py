@@ -102,7 +102,7 @@ def assemble(src, work, decisions):
         isinstance(decisions, dict)
         and {"cuts", "fixes"} <= decisions.keys() <= allowed
         and all(type(v) is list for v in decisions.values()),
-        "请按工作台初剪格式填写 decisions.json",
+        "请按工作台粗剪格式填写 decisions.json",
     )
     edits, fixes, used = [], {}, set()
     for key in ("cuts", "fixes"):
@@ -212,13 +212,13 @@ def checked(folder, request):
         re.fullmatch("rough-" + rough_studio.ID, folder.name)
         and folder.is_dir()
         and not folder.is_symlink(),
-        "初剪工作目录无效",
+        "粗剪工作目录无效",
     )
     rough_studio.status(folder, details=False)
     state = read(folder / "job.json")
     require(
         state.get("engine") == "chat" and state["request"] == request,
-        "非对话初剪或请求不匹配，请停止",
+        "非对话粗剪或请求不匹配，请停止",
     )
     src = Path(state["source"]["path"])
     require(
@@ -286,18 +286,30 @@ def execute(folder, request, op, preview=None, review=None):
                 preview and state.get("preview") == preview == fingerprint(work),
                 "预览与剪辑决定不一致，请重新 preview 并试听",
             )
-            require(review and review.strip(), "请记录通读和试听发现")
+            require(review and review.strip(), "请记录实际复核情况")
             tl = read(work / "timeline.json")
             require(
                 tl["source"] == state["source"]
                 and tl == rough.timeline(read(work / "plan.json")),
                 "剪辑时间轴有变，请重新复核",
             )
+            if state["dispatch"].get("requireAudio"):
+                report = work/"audio-review.json"
+                require(report.is_file() and not report.is_symlink(), "还未完成原声与剪后试听")
+                audit = read(report)
+                require(isinstance(audit, dict) and audit.get("preview")==preview and audit.get("job")
+                        and audit["job"]==state["dispatch"].get("desktopJob") and audit.get("model")
+                        and all(isinstance(audit.get(k),list) and audit[k]
+                                and all(isinstance(n,str) and n.strip() for n in audit[k])
+                                for k in ("original","after"))
+                        and all(type(audit.get(k)) is int and audit[k]>0 for k in ("sourceParts","previewParts","round")),
+                        "听音报告与本次预览不一致")
+                state["audioReview"] = {k:audit[k] for k in ("sourceParts","previewParts","round","model")}
             state["review"] = review.strip()
             try:
                 rough_studio.publish(folder, src, tl, state, update)
             except Exception:
-                update("checking", error="草稿生成中断，请在原对话复查。")
+                update(stage, error="草稿生成中断，请复查后重试。")
                 raise
     return rough_studio.status(folder)
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SIXULTRA · 导演工作台</title>
+    <title>SixUltra · 导演工作台</title>
     <script>
       // Direct file opens cannot load the server's root-relative scripts or drafts.
       if (location.protocol === "file:") {
@@ -12,68 +12,50 @@
         document.addEventListener("DOMContentLoaded", () => {
           const link = document.createElement("a");
           link.href = workbench;
-          link.textContent = "打开 SIXULTRA 本机工作台";
+          link.textContent = "打开 SixUltra 本机工作台";
           document.body.replaceChildren(link);
           document.documentElement.hidden = false;
         });
         location.replace(workbench);
       }
     </script>
-    <link rel="icon" href="/symbol.svg" />
+    <link rel="icon" href="/symbol.svg?v=rose2" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/studio.css" />
+    <link rel="stylesheet" href="/rough-view.css" />
+    <link rel="stylesheet" href="/resources.css" />
   </head>
   <body class="studio">
-    <header>
-      <div class="workspaceBar">
-        <a class="brand" href="/new"><img src="/wordmark.svg" alt="SIXULTRA" /></a>
-        <div class="workspaceLinks" role="group" aria-label="工作台">
-          <a href="/new">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
-            新建项目
-          </a>
-          <a class="liblink" href="/library">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l5-5 3 3 5-6 5 6M8 8h.5"/></svg>
-            导演灵感库
-          </a>
-        </div>
+    <div id="rail" role="navigation" aria-label="工作台"></div>
+    <header class="projectBar">
+      <div class="topLine">
+        <button id="projectMenu" aria-haspopup="dialog" title="切换项目"><span id="title"></span></button>
+        <div class="workspaceLinks"></div>
       </div>
-      <nav aria-label="工作模式">
-        <button id="cutTab"><i data-i="cut"></i>视频初剪</button>
-        <button id="new" class="cur"><i data-i="film"></i>特效包装</button>
-      </nav>
-      <button id="recent"><i data-i="folder"></i>最近项目</button>
     </header>
     <main id="cutPage" hidden>
       <div class="cutIntro">
         <h1>原片转剪映草稿</h1>
         <p class="muted">
-          由当前对话的大模型通读口播、精简重录和停顿、校对字幕。视频与字幕分轨，方便在剪映里继续调整。
+          由当前对话的大模型通读口播、精简重录和停顿、校对字幕。视频、音频与字幕分轨，方便在剪映里继续调整。
         </p>
       </div>
       <input
-        id="cutFile"
+        id="cutFile" multiple
         type="file"
         accept=".mp4,.mov,.m4v,.webm,.mkv"
         hidden
       />
       <button id="cutDrop" aria-label="上传原片">
         <span class="cutMark" aria-hidden="true"><i data-i="cut"></i></span>
-        <b>点击或拖入一段原片</b>
+        <b>点击或拖入一段或多段原片</b>
         <span>支持 MOV、MP4、M4V、WebM 和 MKV</span>
         <strong><i data-i="upload"></i>上传原片</strong>
       </button>
       <div id="cutState" class="panel" role="status" hidden></div>
       <p class="muted" id="cutHint">
-        上传仅在本机暂存。预览后点击「确认初剪」，任务会自动发到启动工作台的对话。
+        多段视频按列表顺序合为一条，上传仅在本机暂存。预览后点击「确认粗剪」，任务会自动发到启动工作台的对话。
       </p>
-      <section id="cutHistory" hidden>
-        <div class="row split">
-          <h2>最近初剪</h2>
-          <button class="textAction" id="allCuts">全部项目</button>
-        </div>
-        <div id="cutList"></div>
-      </section>
     </main>
     <main id="create" hidden>
       <div class="pageTitle">
@@ -89,7 +71,7 @@
       <div class="setup">
         <section class="panel" id="media">
           <div class="row split">
-            <h2>视频与字幕</h2>
+            <h2>视频、音频与字幕</h2>
             <button class="textAction" id="choose">
               <i data-i="upload"></i>上传文件
             </button>
@@ -99,19 +81,21 @@
             id="files"
             type="file"
             multiple
-            accept=".mov,.mp4,.webm,.mkv,.m4v,.srt"
+            accept=".mov,.mp4,.webm,.mkv,.m4v,.mp3,.wav,.m4a,.aac,.flac,.ogg,.srt"
           />
           <input
             hidden
-            id="videoPick"
+            id="videoPick" multiple
             type="file"
             accept=".mov,.mp4,.m4v,.mkv,.webm"
           />
+          <input hidden id="replacePick" type="file" multiple accept=".mov,.mp4,.webm,.mkv,.m4v" />
+          <input hidden id="voicePick" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg" />
           <input hidden id="capPick" type="file" accept=".srt" />
           <div id="drop">
             <button id="pick">
-              <i data-i="upload"></i><b>点击或拖入视频和字幕</b
-              ><span>支持 MOV、MP4、WebM、MKV、M4V 和 SRT</span>
+              <i data-i="upload"></i><b>点击或拖入视频、音频和字幕</b
+              ><span>可单独上传旁白，也可给视频配音</span>
             </button>
             <video
               id="watch"
@@ -125,6 +109,7 @@
             </div>
           </div>
           <div id="videoRow"></div>
+          <div id="voiceRow"></div>
           <div id="capRow"></div>
           <p id="mediaHint" class="muted">未上传字幕时，将在本机自动识别。</p>
         </section>
@@ -157,8 +142,14 @@
             <div class="row split proposalHead">
               <h2 id="proposalHeading"><label for="proposalText">提案建议</label><small>选填</small></h2>
               <div class="row proposalPick">
-                <button id="addFolder" class="textAction"><i data-i="folder"></i>选择文件夹</button>
-                <button id="addMaterial" class="textAction"><i data-i="upload"></i>上传素材</button>
+                <button id="citeMaterial" class="textAction" type="button" aria-label="引用素材" title="引用素材">@</button>
+                <details class="deskPopup">
+                  <summary><i data-i="upload"></i>添加素材</summary>
+                  <div class="popupBody">
+                    <button id="addMaterial" type="button">选择文件</button>
+                    <button id="addFolder" type="button">选择文件夹</button>
+                  </div>
+                </details>
               </div>
             </div>
             <textarea id="proposalText" maxlength="6000" rows="4"
@@ -194,6 +185,7 @@
     </dialog>
     <div id="toast" role="status"></div>
     <script src="/handoff.js"></script>
+    <script src="/resources.js"></script>
     <script src="/studio.js"></script>
   </body>
 </html>

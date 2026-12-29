@@ -1,6 +1,6 @@
 // node render.mjs PROJECT proof|review|trial [KEY]. Per-shot renderer consumes trusted local HTML only.
 import { spawn, spawnSync } from "node:child_process";
-import { realpathSync, renameSync, rmSync } from "node:fs";
+import { realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { basename, dirname, resolve, sep } from "node:path";
@@ -18,11 +18,28 @@ const py = (...cmd) => {
   if (r.status !== 0) throw Error("制作检查未通过");
   return r.stdout;
 };
-const { jobs, revision, width, height, fps } = JSON.parse(py("plan", step, keyArg || ""));
+const { jobs, production, revision, width, height, fps } = JSON.parse(py("plan", step, keyArg || ""));
 const aperture = createRequire(import.meta.url)("./window.cjs");
+// Optional telemetry. Never infer progress from playback time or trial renders.
+const total = jobs.reduce((sum, job) => sum + job.frames, 0);
+const project = basename(process.cwd());
+let lastReport = 0, done = 0;
+function report(phase, fields = {}) {
+  if (!production || step === "trial") return;
+  const file = ".production-" + revision + ".json";
+  const tmp = file + "." + process.pid;
+  try {
+    writeFileSync(tmp, JSON.stringify({project, revision, pid:process.pid, phase, ...fields}), {flag:"wx"});
+    renameSync(tmp, file);
+    lastReport = Date.now();
+  } catch { /* A missing meter must not block production. */ }
+}
+process.on("exit", code => { if (code) report("failed"); });
 let browser;
 try {
   for (const { html, key, frames, aperture: spec } of jobs) {
+    const sid = basename(dirname(html));
+    report("layers", {sid, done, total});
     if (!browser) {
       const { chromium } = createRequire(resolve("package.json"))("playwright");
       browser = await chromium.launch();
@@ -143,6 +160,8 @@ try {
         const bytes = await frame(i);
         if (problem || ff.stdin.destroyed) throw problem || Error("编码中断");
         if (!ff.stdin.write(bytes)) await once(ff.stdin, "drain");
+        done++;
+        if (Date.now() - lastReport >= 1000) report("layers", {sid, done, total});
       }
       const outside = await page.evaluate(() => [...window.__overflow]);
       if (outside.length)
@@ -160,4 +179,6 @@ try {
 } finally {
   await browser?.close();
 }
+if (step === "proof") report("proof");
 console.log(py(step, String(revision), keyArg || ""));
+if (step === "proof") report("proofed");

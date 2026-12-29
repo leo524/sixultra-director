@@ -110,7 +110,7 @@ def audit(p, pl, frames, layers, opening_pixels=None, opening_sound=()):
             note(2, scene, "特效层连续透明超过半秒，确认是刻意让出画面。")
         if not scene.get("proof"):
             note(4, scene, "没有分镜指纹，需对照原设计。")
-    rhythm = camera.rhythm(p, pl["timeline"]) if p["category"] == "口播" else None
+    rhythm = camera.rhythm(p, pl["timeline"]) if p["category"] == "口播" and not p.get("audioOnly") else None
     return dict(
         dimensions=DIMENSIONS,
         signature=pl["signature"],

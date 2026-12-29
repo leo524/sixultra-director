@@ -176,7 +176,7 @@ def suggest(cues, duration, quiet, category):
 def analyze(args, *, progress=None):
     root, src = args.project, args.source.resolve(strict=True)
     root.mkdir(parents=True, exist_ok=True)
-    require(not any(root.iterdir()), "初剪需要独立空目录，不覆盖已有项目")
+    require(not any(root.iterdir()), "粗剪需要独立空目录，不覆盖已有项目")
     media = info(src)
     require(media["audio"], "未找到口播音轨，请核对原片")
     video = next(
@@ -391,7 +391,7 @@ def render(src, tmp, tl):
     )
     sound.unlink()
     streams = probe(file)["streams"]
-    require(int(streams[0]["nb_frames"]) == tl["frames"], "初剪画面帧数异常")
+    require(int(streams[0]["nb_frames"]) == tl["frames"], "粗剪画面帧数异常")
     require(
         all(
             abs(float(s["duration"]) - tl["durationUs"] / 1e6) < 0.045 for s in streams
@@ -406,7 +406,7 @@ def draft(src, out, tl, *, name=None):
     media = info(src)
     material = jy.VideoMaterial(str(src))
     folder = jy.DraftFolder(str(out))
-    name = name or "初剪-" + out.name
+    name = name or "粗剪-" + out.name
     script = folder.create_draft(
         name, media["width"], media["height"], fps=float(Fraction(tl["fps"]))
     )
@@ -502,7 +502,7 @@ def review(out, tl):
     data = json.dumps(tl["cues"], ensure_ascii=False).replace("<", "\\u003c")
     edits = json.dumps([c["targetUs"] / 1e6 for c in tl["clips"][1:]])
     page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>初剪复核</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>粗剪复核</title>
 <style>body{background:#141617;color:#fbf9f2;margin:4vw;font:16px system-ui}
 main{display:grid;grid-template-columns:3fr 2fr;gap:3vw}video{width:100%;max-height:65vh;background:#000}
 aside{max-height:76vh;overflow:auto}button{background:#26292b;color:inherit;border:none;
@@ -510,7 +510,7 @@ padding:.7rem;margin:3px;text-align:left;font:inherit;border-radius:6px;cursor:p
 button:hover,button.active{color:#c0f386;background:#343d31}aside button{display:block;width:98%}
 small{font:14px monospace;color:#99aca5;margin-right:1rem}p{color:#c0f386;font-size:1.3em}
 @media(max-width:760px){main{display:block}aside{max-height:38vh}}</style>
-<h2>初剪复核</h2><main><section><video id="v" controls playsinline src="rough.mp4"></video>
+<h2>粗剪复核</h2><main><section><video id="v" controls playsinline src="rough.mp4"></video>
 <p id="line"></p><div id="cuts">听接缝　</div></section><aside id="subs"></aside></main>
 <script>const cues=DATA, edits=EDITS, video=document.querySelector('video');
 function btn(parent,t,label,mark=''){let b=document.createElement('button'),m=document.createElement('small');
@@ -571,7 +571,7 @@ def build(args):
         f"{tl['durationUs'] / 1e6:.3f} 秒，缩短 {plan['media']['duration'] - tl['durationUs'] / 1e6:.2f} 秒"
     )
     if args.draft:
-        name = "初剪-" + out.name
+        name = "粗剪-" + out.name
         if not (out / name).exists():
             with tempfile.TemporaryDirectory(dir=root) as workspace:
                 tmp = Path(workspace) / out.name

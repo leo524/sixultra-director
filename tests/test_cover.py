@@ -1,5 +1,6 @@
 """Local-only workbench regression checks. No real chat, projects or messages."""
 
+import shutil
 import sys
 import tempfile
 import unittest
@@ -43,7 +44,64 @@ class CoverTests(unittest.TestCase):
 
     def request(self, **extra):
         with director.project_at(self.dir):
-            return cover.request(dict(self.payload, **extra), ("test", "bound-thread"))
+            return cover.request(dict(self.payload, **extra), ("test", "bound-thread"),
+                                 self.dir / "stage")
+
+    def stage(self, n, video=False):
+        token = f"{n:032x}"
+        folder = self.dir / "stage" / token
+        folder.mkdir(parents=True)
+        ext = ".mov" if video else ".png"
+        src = folder / ("reference" + ext)
+        if video:
+            src.write_bytes(b"video")
+        else:
+            Image.new("RGB", (12, 12), (n, 0, 0)).save(src)
+        Image.new("RGB", (6, 6)).save(folder / "thumb.jpg")
+        director.save(dict(token=token, name="素材" + ext, ext=ext,
+                           kind="video" if video else "image", size=src.stat().st_size),
+                      folder / "asset.json")
+        return token
+
+    def test_cover_image_roles_mentions_and_reuse(self):
+        a, b, c, d = [self.stage(n) for n in range(4)]
+        data = dict(idea="放大 @【人物】 ，借鉴 @【排版】", materials=[a,b], references=[c,d],
+                    mentions={"@【人物】": b, "@【排版】": [c,d]})
+        self.send.side_effect = ["failed", "queued", "queued", "queued"]
+        first = self.request(**data)
+        brief = first["brief"]
+        self.assertEqual(brief["mentions"]["@【人物】"], brief["materials"][1]["file"])
+        self.assertEqual(brief["mentions"]["@【排版】"], [i["file"] for i in brief["references"]])
+        prompt = self.send.call_args.args[1]
+        self.assertNotIn(data["idea"], prompt)
+        for field in ("idea", "materials", "references"):
+            self.assertIn("brief." + field, prompt)
+        shutil.rmtree(self.dir / "stage")
+        self.assertEqual(self.request(**data)["id"], first["id"])
+        self.send.assert_called_once()
+        retry = self.request(**data, previous=first["id"], retryAttempt=1)
+        self.assertEqual(retry["id"], first["id"])
+        self.assertEqual(retry["brief"], brief)
+        changed = self.request(**dict(data, idea=data["idea"] + " 的色调"))
+        swapped = self.request(**dict(data, materials=[c,d], references=[a,b]))
+        self.assertEqual(len({h["id"] for h in (first, changed, swapped)}), 3)
+        for h in (first, changed, swapped):
+            for group in cover.GROUPS:
+                for img in h["brief"][group]:
+                    for key in ("file", "thumb"):
+                        self.assertEqual((self.dir / img[key]).parent, cover.directory(h["id"]))
+                        self.assertTrue((self.dir / img[key]).is_file())
+        self.assertEqual(director.read(), self.p)
+
+    def test_reject_bad_cover_images_without_partial_snapshot(self):
+        image, video = self.stage(1), self.stage(2, video=True)
+        for args in [dict(references=[video]), dict(materials=[image], references=[image]),
+                     dict(materials=[image, "a"*32]), dict(materials=["../bad"]),
+                     dict(idea="x"*6001), dict(idea="@【图】", mentions={"@【图】": image})]:
+            with self.subTest(args=list(args)), self.assertRaises(ValueError):
+                self.request(**args)
+        self.assertEqual(list((self.dir / "covers").glob("*")), [])
+        self.send.assert_not_called()
 
     def test_confirmation_and_validation(self):
         for invalid in [
@@ -107,7 +165,8 @@ class CoverTests(unittest.TestCase):
         first = self.request()
         path = cover.directory(first["id"]) / "request.json"
         previous = director.read(path)
-        previous["brief"].pop("focus")
+        for key in ("focus", "idea", "materials", "references"):
+            previous["brief"].pop(key, None)
         director.save(previous, path)
         self.assertEqual(self.request(focus="person")["id"], first["id"])
         self.send.assert_called_once()

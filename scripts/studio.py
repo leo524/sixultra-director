@@ -12,10 +12,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote
 
 import inspiration as library
+import narration
 import relay
 import rough_studio
+import video_sequence
 import jianying
-from director import SKILL, SLOTS, info, probe, project_at, read, require, run, save
+from director import (SKILL, SLOTS, edit, event, file, info, probe, project_at, read,
+                      require, root, run, save, scene)
 
 SLUG = r"[\w][\w. -]{0,119}"
 TOKEN = r"[a-f0-9]{32}"
@@ -41,6 +44,7 @@ def valid(path):
         p = read(j)
         return (
             p["category"] in SLOTS
+            and isinstance(p.get("title"), str) and "stage" in p
             and "revision" in p
             and "cues" in p
             and "versions" in p
@@ -112,7 +116,7 @@ def media(handler, length, folder, ext):
         raise ValueError("无法读取视频，请检查文件和编码")
 
 
-def stage_reference(handler, length, name, relative=""):
+def stage_reference(handler, length, name, relative="", *, voice=False, cover_image=False):
     """Store proposal inputs separately so they can precede or outlive a video swap."""
     name = Path(name).name
     # Relative names are display metadata only. Never read a path supplied by the browser.
@@ -125,13 +129,32 @@ def stage_reference(handler, length, name, relative=""):
             "文件夹中的素材路径无效",
         )
     ext = Path(name).suffix.lower()
+    heic = cover_image and ext in (".heic", ".heif")
+    if heic:
+        require(shutil.which("sips"), "本机无法读取 HEIC，请转为 JPG 或 PNG 后上传")
+        ext = ".png"
     kind = next((k for k, values in REFERENCE_TYPES.items() if ext in values), None)
+    require(not cover_image or kind == "image", "封面仅支持图片")
+    require(not voice or kind == "audio", "请选择 MP3、WAV、M4A、AAC、FLAC 或 OGG")
     require(kind and 0 < length <= 1024**3, "请选择 1 GB 以内的图片、视频或音频")
     folder = handler.server.staging
     token = uuid.uuid4().hex
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         src = Path(tmp) / ("reference" + ext)
-        stream_upload(handler, length, src)
+        if heic:
+            original = Path(tmp) / "original.heic"
+            stream_upload(handler, length, original)
+            with original.open("rb") as fp:
+                require(fp.read(12)[4:] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc"),
+                        "请检查 HEIC 图片格式")
+            try:
+                run(["sips", "-s", "format", "png", original, "--out", src])
+            except subprocess.CalledProcessError:
+                raise ValueError("HEIC 解码失败，请转为 JPG 或 PNG 后上传")
+            length = src.stat().st_size
+            original.unlink()
+        else:
+            stream_upload(handler, length, src)
         # Reject playlists and documents before invoking a media decoder.
         with src.open("rb") as f:
             head = f.read(128)
@@ -163,6 +186,8 @@ def stage_reference(handler, length, name, relative=""):
                 ),
                 "无法读取素材，请检查文件类型",
             )
+            if voice:
+                duration = narration.prepare(src, streams)
             if kind != "audio":
                 # A still may not have a seekable timeline. Decode its first frame directly.
                 thumb = Path(tmp) / "thumb.jpg"
@@ -186,6 +211,8 @@ def stage_reference(handler, length, name, relative=""):
         except subprocess.CalledProcessError:
             raise ValueError("素材无法解码，请检查格式或文件是否损坏")
         item = dict(token=token, name=name, kind=kind, size=length, ext=ext)
+        if voice:
+            item.update(duration=duration, narration=True)
         if relative:
             item["relativePath"] = relative
         save(item, Path(tmp) / "asset.json")
@@ -199,7 +226,7 @@ def reference(folder, token):
     meta = parent / "asset.json"
     require(
         not parent.is_symlink() and not meta.is_symlink() and meta.is_file(),
-        "提案素材已过期，请重新上传或移除",
+        "素材已过期，请重新上传或移除",
     )
     item = read(meta)
     require(
@@ -209,8 +236,11 @@ def reference(folder, token):
     src = parent / ("reference" + item["ext"])
     require(
         src.is_file() and not src.is_symlink() and src.stat().st_size == item["size"],
-        "提案素材不可用，请重新上传或移除",
+        "素材不可用，请重新上传或移除",
     )
+    if item.get("narration"):
+        voice = parent / "voice.m4a"
+        require(voice.is_file() and not voice.is_symlink(), "录音已失效，请重新上传")
     return item, src
 
 
@@ -220,9 +250,79 @@ def reference_tokens(tokens):
         and len(tokens) <= MAX_REFERENCES
         and all(isinstance(t, str) and re.fullmatch(TOKEN, t) for t in tokens)
         and len(set(tokens)) == len(tokens),
-        f"最多可上传 {MAX_REFERENCES} 份不重复的提案素材",
+        f"最多可上传 {MAX_REFERENCES} 份不重复的素材",
     )
     return tokens
+
+
+def snapshot(item, rel):
+    return dict(file=rel, **{k: item[k] for k in ("name", "kind", "size", "relativePath") if k in item})
+
+
+def bind_mentions(target, request, text, pool):
+    """Resolve only known tokens or this project's asset keys, never user paths."""
+    refs = request.get("mentions", {})
+    require(isinstance(refs, dict) and len(refs) <= MAX_REFERENCES, "素材引用格式错误或超过上限")
+    bound = {}
+    for label, value in refs.items():
+        group = isinstance(value, list)
+        keys = value if group else [value]
+        require(0 < len(keys) <= MAX_REFERENCES and label in text
+                and label.startswith("@【") and label.endswith("】")
+                and all(isinstance(k, str) and k in pool for k in keys),
+                "引用的素材已变更，请重新 @ 选择")
+        bound.update((k, pool[k]) for k in keys)
+        paths = [pool[k]["file"] for k in keys]
+        target.setdefault("mentions", {})[label] = paths if group else paths[0]
+    return bound
+
+
+def feedback(rev, action, staging):
+    """Commit the whole upload batch and its note in a single project revision."""
+    tokens = reference_tokens(action.get("tokens", []))
+    linked = []
+    try:
+        with edit(rev) as p:
+            direct = action["op"] == "attach"
+            if direct:
+                shot = scene(p, action["sid"])
+                require(tokens and p["stage"] == "board" and not p.get("boardSubmission")
+                        and not shot["locked"], "请先重新编辑分镜并解锁后补充素材")
+            else:
+                require(action["op"] == "note", "无效意见")
+            pool = {a["file"]: a for group in [(p.get("proposal") or {}), *p.get("scenes", []), *p["notes"]]
+                    for a in group.get("assets", [])}
+            assets = []
+            if tokens:
+                dest = root() / "uploads"
+                require(dest.is_dir() and not dest.is_symlink(), "项目上传目录不可用")
+                with library.lock(staging):
+                    for token in tokens:
+                        item, src = reference(staging, token)
+                        require(not direct or item["kind"] != "audio", "分镜画面请选择图片或视频")
+                        path = dest / (uuid.uuid4().hex + item["ext"])
+                        os.link(src, path)
+                        linked.append(path)
+                        pool[token] = snapshot(item, "uploads/" + path.name)
+                        assets.append(pool[token])
+            if direct:
+                shot["assets"].extend(assets)
+            else:
+                extra = {}
+                bound = bind_mentions(extra, action, action["text"], pool)
+                # Keep referenced assets accessible even after the original note is withdrawn.
+                for key in bound:
+                    if key not in tokens:
+                        file(pool[key]["file"])
+                        assets.append(pool[key])
+                event(p, action)
+                if assets:
+                    p["notes"][-1].update(assets=assets, **extra)
+    except Exception:
+        for path in linked:
+            path.unlink(missing_ok=True)
+        raise
+    return p
 
 
 def proposal_inputs(opts, staging, dest):
@@ -237,12 +337,11 @@ def proposal_inputs(opts, staging, dest):
         rel = f"input/proposal-{i:02d}{item['ext']}"
         # The project and staging area share a volume. A failed init keeps the draft intact.
         os.link(src, dest / rel)
-        assets.append(
-            dict(name=item["name"], kind=item["kind"], size=item["size"], file=rel)
-        )
-        if item.get("relativePath"):
-            assets[-1]["relativePath"] = item["relativePath"]
-    return dict(text=text.strip(), assets=assets) if text.strip() or assets else None
+        assets.append(snapshot(item, rel))
+    proposal = dict(text=text.strip(), assets=assets)
+    brief = opts.get("brief", "") if opts.get("category") == "自定义" else ""
+    bind_mentions(proposal, suggestion, text + "\n" + brief, dict(zip(tokens, assets)))
+    return proposal if text.strip() or assets else None
 
 
 def recipes(opts, folder, proposal=None):
@@ -260,25 +359,120 @@ def recipes(opts, folder, proposal=None):
     ]
 
 
-def start(server, opts):
+def cut_destination(server, key):
+    # Same path on both clients, including after a restart or a lost HTTP response.
+    slug = uuid.uuid5(uuid.NAMESPACE_URL, "sixultra:rough:" + key).hex[:16]
+    return server.projects / ("film-" + slug)
+
+
+def cut_project(server, state):
+    dest = cut_destination(server, state["id"])
+    if valid(dest) and read(dest / "project.json").get("roughOrigin") == {
+        "id": state["id"], "preview": state.get("preview")
+    }:
+        return "/p/" + dest.name + "/"
+
+
+def package_cut(server, body):
+    """Only a deliberate click on a finished cut can start creative proposals."""
+    import rough
+    import rough_chat
+
+    key = body.get("id")
+    desktop = getattr(server, "desktop", None)
+    selected = desktop.chosen if desktop is not None else None
+    require(isinstance(key, str) and re.fullmatch(TOKEN, key), "粗剪编号无效")
+    folder = server.projects / ("rough-" + key)
+    require(folder.is_dir() and not folder.is_symlink(), "粗剪项目不存在")
+    with library.lock(folder):
+        state = rough_studio.status(folder, details=False)
+        require(state["stage"] == "ready" and state.get("preview") == body.get("preview"),
+                "粗剪尚未完成或版本已变化，请刷新后重试")
+        existing = cut_project(server, state)
+        if existing:
+            return dict(url=existing)
+        dest = cut_destination(server, key)
+        require(not dest.exists() and not dest.is_symlink(), "关联项目不匹配，已保留原项目")
+        source = video_sequence.clip(folder)
+        analysis = folder / "analysis"
+        require(not analysis.is_symlink() and all(
+            (analysis / name).is_file() and not (analysis / name).is_symlink()
+            for name in ("plan.json", "timeline.json")), "缺少粗剪时间轴，请检查项目文件")
+        timeline = read(analysis / "timeline.json")
+        require(rough.identify(source) == timeline["source"] == state.get("source", timeline["source"]),
+                "粗剪原片已变化，无法沿用原剪点")
+        plan = rough.timeline(read(analysis / "plan.json"))
+        # Older local drafts rounded subtitle times to milliseconds.
+        require(all(timeline[k] == plan[k] for k in ("fps", "frames", "durationUs", "clips", "removedFrames", "source"))
+                and timeline["durationUs"] == round(state["duration"] * 1e6)
+                and len(timeline["cues"]) == state["captions"] > 0, "粗剪画面与字幕时间轴不一致")
+        if state.get("preview"):
+            require(timeline == plan and state["preview"] == rough_chat.fingerprint(analysis),
+                    "粗剪时间轴已修改，请先重新复核")
+        title = re.sub(r"[ ·_-]*(?:初剪|粗剪)$", "", state["title"]).strip() or "口播"
+        category = timeline.get("category")
+        if category not in SLOTS or category == "自定义":
+            category = "口播"
+        # Build from the actual edit, never from the uncut upload or an external draft.
+        token = uuid.uuid4().hex
+        staged = server.staging / token
+        with tempfile.TemporaryDirectory(dir=server.staging) as tmp:
+            work = Path(tmp)
+            rough.srt(work / "cut.srt", timeline["cues"])
+            srt = (work / "cut.srt").read_text(encoding="utf8")
+            rough.render(source, work, timeline)
+            require(rough.identify(source) == timeline["source"], "生成期间原片已变化，请检查原片")
+            staged.mkdir()
+            try:
+                (work / "rough.mp4").rename(staged / "clip.mp4")
+                result = start(server, dict(token=token, title=title + " · 特效包装",
+                                            category=category, srt=srt),
+                               rough_origin=dict(id=key, preview=state.get("preview")))
+            finally:
+                shutil.rmtree(staged, ignore_errors=True)
+        # Do not send a long render to a different account selected in the meantime.
+        with project_at(dest):
+            if desktop is not None:
+                with desktop.lock:
+                    relay.notify(read(), desktop if selected is desktop.chosen else None)
+            else:
+                relay.notify(read(), relay.destination(server))
+        return result
+
+
+def start(server, opts, *, rough_origin=None):
     token = opts["token"]
-    require(re.fullmatch(TOKEN, token), "请重新选择视频")
+    voice = opts.get("voiceToken")
+    require(isinstance(token, str) and re.fullmatch(TOKEN, token), "请重新选择视频或音频")
+    solo = token == voice
+    if solo:
+        require(opts.get("tokens", []) == [], "请核对音频与视频列表")
+        tokens = []
+    else:
+        tokens = video_sequence.order(opts.get("tokens", [token]))
+        require(tokens[0] == token and voice not in tokens, "视频顺序已变化，请重新确认")
+    if voice is not None:
+        require(isinstance(voice, str) and re.fullmatch(TOKEN, voice), "请重新选择录音")
+        require(voice not in opts.get("proposal", {}).get("tokens", []), "请将配音和提案素材分开上传")
     folder = server.staging / token
-    dest = server.projects / ("film-" + token[:16])
+    dest = (cut_destination(server, rough_origin["id"]) if rough_origin
+            else server.projects / ("film-" + token[:16]))
     with library.lock(server.staging):
         if valid(dest):
             return {"url": "/p/" + dest.name + "/"}
         require(
             folder.is_dir() and not folder.is_symlink(), "视频暂存已过期，请重新选择"
         )
-        require(not (folder / "pending.json").exists(), "请从视频初剪确认原片")
-        require(not (folder / "asset.json").exists(), "请选择主视频")
+        require(not (folder / "pending.json").exists(), "请从视频粗剪确认原片")
+        if voice:
+            track, original = reference(server.staging, voice)
+            require(track.get("narration") and track["kind"] == "audio", "请选择已上传的主音频")
+        require(solo or not (folder / "asset.json").exists(), "请选择主视频")
         work = server.staging / (".busy-" + token)
         require(not work.exists(), "项目正在创建")
         folder.rename(work)
     try:
-        video = next(work.glob("clip.*"))
-        opts.update(info(video))
+        video = None if solo else video_sequence.clip(work)
         title = opts["title"].strip()[:96]
         require(title, "请填写项目名称")
         with tempfile.TemporaryDirectory(dir=server.staging) as tmp:
@@ -287,9 +481,32 @@ def start(server, opts):
             (Path(tmp) / "input").mkdir()
             with library.lock(server.staging):
                 proposal = proposal_inputs(opts, server.staging, Path(tmp))
+                if voice:
+                    parent = work if solo else original.parent
+                    recording = Path(tmp) / "voice.m4a"
+                    raw = Path(tmp) / original.name
+                    os.link(parent / "voice.m4a", recording)
+                    os.link(parent / original.name, raw)
+                parts = [video] if video else []
+                for i, key in enumerate(tokens[1:], 1):
+                    src = video_sequence.staged(server.staging / key)
+                    link = Path(tmp) / f"source{i}{src.suffix}"
+                    os.link(src, link)
+                    parts.append(link)
+            if len(parts) > 1:
+                video = video_sequence.join(parts, Path(tmp))
+            if solo:
+                video = recording
+                opts.update(narration.audio_info(video, opts.get("ratio", "9:16")))
+            else:
+                if voice:
+                    keep = opts.get("keepOriginal") is True and info(video)["audio"]
+                    video = narration.dub(video, recording, keep, Path(tmp))
+                opts.update(info(video))
             creative, refs = recipes(opts, server.library, proposal)
             cmd = [
                 sys.executable,
+                "-B",
                 SKILL / "scripts/director.py",
                 "init",
                 new,
@@ -298,6 +515,10 @@ def start(server, opts):
                 opts["category"],
                 "--title=" + title,
             ]
+            if solo:
+                cmd.extend(["--audio-ratio", opts.get("ratio", "9:16")])
+            elif voice:
+                cmd.extend(["--speech", recording])
             srt = opts.get("srt", "").strip()
             if srt:
                 cap = Path(tmp) / "input.srt"
@@ -315,12 +536,19 @@ def start(server, opts):
                     err = "本机识别模型不可用，请补充 SRT，或配置 SIXULTRA_MODEL 后重试"
                 raise ValueError(err or "视频处理未完成")
             p = read(new / "project.json")
+            if rough_origin:
+                p["roughOrigin"] = rough_origin
+            if voice:
+                rel = "input/recording" + track["ext"]
+                raw.rename(new / rel)
+                p["narration"] = dict(**snapshot(track, rel), duration=track["duration"],
+                                      keepOriginal=not solo and keep)
             if proposal:
                 for item in proposal["assets"]:
                     rel = item["file"]
                     (Path(tmp) / rel).rename(new / rel)
                 p["proposal"] = proposal
-            snapshot = []
+            recipes_snapshot = []
             for item in refs:
                 key = item["id"]
                 creative["references"].append(
@@ -354,17 +582,17 @@ def start(server, opts):
                         brief["rhythm"] = [
                             seq[i] for i in sorted(set(round(j * (len(seq) - 1) / 11) for j in range(12)))
                         ]
-                snapshot.append(brief)
+                recipes_snapshot.append(brief)
             if creative is not None:
                 p.update(creative=creative)
-            save(snapshot, new / "input/inspiration.json")
+            save(recipes_snapshot, new / "input/inspiration.json")
             save(p, new / "project.json")
             new.rename(dest)
     except Exception:
         work.rename(folder)
         raise
     shutil.rmtree(work, ignore_errors=True)
-    for ref in opts.get("proposal", {}).get("tokens", []):
+    for ref in tokens[1:] + ([voice] if voice and not solo else []) + opts.get("proposal", {}).get("tokens", []):
         shutil.rmtree(server.staging / ref, ignore_errors=True)
     if opts.get("notify") is True:
         with project_at(dest):
@@ -373,15 +601,23 @@ def start(server, opts):
 
 
 def public(server):
-    return relay.public(read(), server.dest)
+    state = relay.public(read(), server.dest)
+    import work_progress
+    if state["stage"] == "production":
+        state["productionProgress"] = work_progress.progress(state)
+    elif state["relayTask"] and state["relayStatus"] in ("sending","waiting","queued"):
+        state["taskProgress"] = work_progress.task(state, relay.receipt_for(state))
+    return state
 
 
 def post(h, route, length, query):
     server = h.server
     lib = server.library
-    if route == "/stage-reference":
+    if route in ("/stage-reference", "/stage-audio"):
         q = parse_qs(query)
-        return stage_reference(h, length, q["file"][0], q.get("relative", [""])[0])
+        return stage_reference(h, length, q["file"][0], q.get("relative", [""])[0],
+                               voice=route == "/stage-audio",
+                               cover_image=route == "/stage-reference" and q.get("cover") == ["1"])
     if route in ("/stage-video", "/collect", "/rough-upload"):
         q = parse_qs(query)
         ext = Path(q["file"][0]).suffix.lower()
@@ -396,6 +632,7 @@ def post(h, route, length, query):
                     lib, path, q.get("name", [""])[0], q.get("note", [""])[0], cat
                 )
             token = uuid.uuid4().hex
+            save(dict(filename=Path(q["file"][0]).name, **meta), Path(tmp) / "video.json")
             Path(tmp).rename(server.staging / token)
             return dict(token=token, **meta)
     body = data(h, length)
@@ -407,8 +644,12 @@ def post(h, route, length, query):
             except (OSError, ValueError):
                 items.append(None)
         return items
+    if route == "/rough-sequence":
+        return video_sequence.pending(server, body, rough_studio.safe_title)
     if route == "/rough-confirm":
         return rough_studio.confirm(server, body)
+    if route == "/rough-package":
+        return package_cut(server, body)
     if route == "/rough-jianying":
         return jianying.action(server, body)
     if route in ("/staged", "/forget"):
@@ -418,7 +659,11 @@ def post(h, route, length, query):
         with library.lock(server.staging):
             if route == "/forget":
                 if d.is_dir() and not d.is_symlink():
-                    shutil.rmtree(d)
+                    if (d / "pending.json").is_file():
+                        require(read(d / "pending.json").get("revision") == body.get("revision"),
+                                "视频列表已更改，请刷新后再操作")
+                    with video_sequence.exclusive(d):
+                        shutil.rmtree(d)
                 return dict(ok=True)
             require(d.is_dir() and not d.is_symlink(), "请重新上传视频")
             return dict(token=token, **info(next(d.glob("clip.*"))))
@@ -427,7 +672,7 @@ def post(h, route, length, query):
     if route == "/cover":
         import cover
 
-        return cover.request(body, relay.destination(server))
+        return cover.request(body, relay.destination(server), server.staging)
     if route == "/template-draft":
         return library.template_draft(lib, body)
     if route == "/template":

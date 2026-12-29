@@ -37,7 +37,7 @@ def leaf(name):
 
 def source(folder, state):
     directory = folder / leaf(state["filename"].removesuffix(".zip"))
-    require(directory.is_dir() and not directory.is_symlink(), "初剪草稿不可用")
+    require(directory.is_dir() and not directory.is_symlink(), "粗剪草稿不可用")
     for item in (
         "draft_content.json",
         "draft_meta_info.json",
@@ -161,10 +161,10 @@ def action(server, body):
         "仅支持导入草稿，请刷新工作台后在剪映首页手动打开。",
     )
     key = body["id"]
-    require(re.fullmatch(rough_studio.ID, key), "初剪编号无效")
+    require(re.fullmatch(rough_studio.ID, key), "粗剪编号无效")
     folder = server.projects / ("rough-" + key)
     state = rough_studio.status(folder)
-    require(state["stage"] == "ready", "请先完成初剪")
+    require(state["stage"] == "ready", "请先完成粗剪")
     try:
         install(folder, state)
     except OSError:

@@ -46,9 +46,11 @@ def number(value):
 
 def check_board(p, resolve, *, approving=False):
     """Only hero demonstrations carry timing metadata. Other shots remain free-form."""
-    sources = {p["video"]}
+    sources = set() if p.get("audioOnly") else {p["video"]}
     sources.update(a["file"] for a in (p.get("proposal") or {}).get("assets", [])
                    if a["kind"] in ("image", "video"))
+    sources.update(a["file"] for n in p.get("notes", []) for a in n.get("assets", [])
+                   if a.get("kind") in ("image", "video"))
     found = False
     fps = float(Fraction(p["fps"]))
     for s in p["scenes"]:

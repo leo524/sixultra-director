@@ -1,6 +1,13 @@
 const $ = (q) => document.querySelector(q),
   $$ = (q) => [...document.querySelectorAll(q)];
 const path = {
+  rewind:"M3 10h11a6 6 0 0 1 0 12H9M9 4l-6 6 6 6",
+  down:"M6 9l6 6 6-6",
+  unlock:"M4 11h16v10H4zM14 11V7a4 4 0 0 1 8 0M12 15v2",
+  options:"M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+  note:"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+  attach:"M20 11 11 20A6 6 0 0 1 2.5 11.5L12 2a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8-8",
+  arrow:"M4 12h16m-6-6 6 6-6 6", check:"M5 12l5 5 9-10",
   cover: "M3 4h18v16H3zM3 17l5-5 4 4 3-3 6 6M16 9a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0",
   lock: "M7 10V6a5 5 0 0110 0v4 M4 10h16v12H4z M12 15v2",
   send: "M22 2L9 15m13-13l-7 20-6-7-7-6z",
@@ -39,8 +46,13 @@ const btn = (act, label, cl = "", title = "") =>
   ">" +
   label +
   "</button>";
+// Resolve thumbnails strictly under this project's route, including on
+// single-project servers. Reject path traversal rather than showing a fallback.
+const localImage = url => typeof url === "string" &&
+  !url.startsWith("/") && !url.includes("\\") &&
+  url.split("/").every(part => part && part !== "." && part !== "..");
 const img = (url, alt = "") =>
-  '<img alt="' +
+  !localImage(url) ? '<img alt="画面暂不可用">' : '<img alt="' +
   esc(alt) +
   '" src="' +
   url.split("/").map(encodeURIComponent).join("/") +
@@ -89,7 +101,61 @@ function notice() {
     production: "审阅版完成后本页自动更新。",
     review: "新版会自动载入，当前仍可播放。",
   }[p.relayTask];
+  if (p.relayStatus === "failed" && p.relayHint) return p.relayHint;
   return relayMessage(p.relayStatus, result || "本页将自动更新。");
+}
+// Only use published images belonging to this project. A waiting animation
+// must never read an agent's unfinished output or infer progress from time.
+const proofPictures = paths => paths.filter(localImage).slice(0,6).map(path => ({
+  src:path.split("/").map(encodeURIComponent).join("/") + "?r=" + images
+}));
+function proofPending() {
+  return tab === latest() && p.relayTask === p.stage && WorkUI.active(p.relayStatus)
+    && p.stage !== "production";
+}
+function taskNotice() {
+  return proofPending() ? '<div class="projectProof"></div>' :
+    '<div class="hint" role="status">' + esc(notice()) + '</div>';
+}
+function showProjectProof() {
+  const host = $("main .projectProof");
+  if (!host || !proofPending()) return;
+  const samples = () => proofPictures(Array.from({length:6},(_,i)=>"input/sample-"+(i+1)+".jpg"));
+  let items, source, mode;
+  if (p.stage === "analysis") {
+    mode = "directions";
+    items = p.audioOnly ? p.cues.slice(0,6).map(c => ({text:c.text})) : samples();
+    source = (p.audioOnly ? "本期字幕" : "原片抽帧")+" · 双方案示意";
+  } else if (p.stage === "directed") {
+    mode = "sequence";
+    // Proposal slots are categories, not chronological footage.
+    items = p.audioOnly ? proofPictures(p.ideas[p.selected].images) :
+      samples().map((item,i)=>({...item,label:tm(p.duration*(i+.5)/6)}));
+    source = (p.audioOnly ? "已选提案" : "原片时间线")+" · 编排示意";
+  } else {
+    mode = "corrections";
+    source = "本轮意见 · 修订示意";
+    const ids = batchFor(p)?.noteIds;
+    const notes = pending().filter(n=>n.stage===p.stage && (!ids || ids.includes(n.id)));
+    // Give each submitted opinion a turn before filling spare slots with
+    // more examples. Only a review snapshot has matching box coordinates.
+    const groups = notes.map(n=>{
+      if (p.stage === "ideas") return proofPictures(p.ideas[n.choice]?.images || [])
+        .map(item=>({...item,label:n.choice ? "方案 B" : "方案 A",note:n.text}));
+      const global = n.scope === "global";
+      const scenes = p.scenes.filter(s=>!s.locked && (global || s.id===n.sid));
+      return scenes.slice(0,6).map(s=>{
+        const snapshot = !global && localImage(n.snapshot);
+        const label = global ? "全片" : n.time == null ? "镜头 "+s.id : tm(n.time);
+        return {...proofPictures([snapshot ? n.snapshot : s.image])[0],
+          label, note:n.text, box:snapshot ? n.box : null};
+      });
+    });
+    items = Array.from({length:6},(_,i)=>groups.map(g=>g[i])).flat().filter(Boolean).slice(0,6);
+  }
+  const title = {analysis:"生成创意提案",directed:"设计全片分镜",ideas:"修订创意提案",
+    board:"修订分镜",review:"修订审阅版"}[p.stage];
+  WorkUI.show(host,title,items,source,notice(),p.width/p.height,{mode,progress:p.taskProgress || {percent:0,estimated:true}});
 }
 function batchPanel() {
   vid()?.pause();
@@ -99,7 +165,7 @@ function batchPanel() {
     (submitted() ? esc(notice()) : tab === 0 ? "一起提交两套方案的修改意见，完成后再选择创意。" : "全片和逐镜意见将一起发回原对话，锁定镜头保持不变。") +
     '</p>' + notes.map(n => '<div class="note"><b>' +
     (n.stage === "ideas" ? "方案 " + (n.choice ? "B" : "A") : n.scope === "global" ? "全片" : "场景 " + esc(n.sid) + (n.time == null ? "" : " · " + tm(n.time)) + (n.box ? " · 已圈选" : "")) +
-    '</b><p>' + esc(n.text) + '</p></div>').join("") +
+    '</b>' + noteBody(n) + '</div>').join("") +
     (submitted() && !submitting ? btn(reopenOps[tab], "重新编辑本轮意见", "outline") : "") +
     '</section>');
 }
@@ -122,17 +188,152 @@ $("#close").onclick = () => $("dialog").close();
 function saveDraft() {
   if ($("main textarea")) drafts[slot()] = $("main textarea").value;
 }
-function form(placeholder) {
-  return (
-    '<form><textarea rows="2" aria-label="修改意见" maxlength="3000" placeholder="' +
-    esc(placeholder) +
-    '" required>' +
-    esc(drafts[slot()] || "") +
-    '</textarea><button title="保存意见" aria-label="保存意见">' +
-    "保存" +
-    "</button></form>"
-  );
+// Each idea, scene and whole-film note owns a separate unsaved upload batch.
+const batches = new Map();
+const batch = id => {
+  if (!batches.has(id)) batches.set(id,{files:[], refs:{}});
+  return batches.get(id);
+};
+let importing = false;
+const dirty = id => drafts[id]?.trim() || batches.get(id)?.files.length;
+function projectItems(id) {
+  const pool = new Map();
+  function add(items, source, group) {
+    for (const item of items || []) {
+      const key = Resources.key(item);
+      if (!pool.has(key)) pool.set(key,{...item,source,group});
+    }
+  }
+  add(batch(id).files,"本条附件");
+  if (tab > 0 && id !== "whole") add(clip()?.assets,"当前分镜");
+  add(p.proposal?.assets,"提案素材");
+  for (const scene of p.scenes) add(scene.assets,"分镜 " + scene.id);
+  for (const note of p.notes.slice().reverse())
+    add(note.assets, note.scope === "global" ? "全片意见" : note.sid ? "场景 " + note.sid : "方案 " + (note.choice ? "B" : "A"),note.id);
+  return [...pool.values()];
 }
+const cite = Resources.install(".feedback textarea", field => {
+  const id = field.form.dataset.resource;
+  return {items:projectItems(id), refs:batch(id).refs};
+});
+function linkFor(a, alias) {
+  const name = esc(alias || Resources.path(a));
+  const url = a.token ? "/staged-reference/" + encodeURIComponent(a.token) : a.file.split("/").map(encodeURIComponent).join("/");
+  return '<a class="resource-link" target="_blank" rel="noopener" title="' + name + '" href="' + url + '">' + name + ' ↗</a>';
+}
+function noteBody(n) {
+  return '<p>' + esc(n.text) + '</p>' + (n.assets?.length ?
+    '<div class="note-files">' + n.assets.map(a => {
+      const label = Object.entries(n.mentions || {}).find(([,file]) => file === a.file)?.[0];
+      return linkFor(a,label?.slice(2,-1));
+    }).join("") + '</div>' : "");
+}
+function draftItems(id) {
+  return batch(id).files.map((a,i) =>
+    '<div class="resource-item">' + linkFor(a) +
+    '<button type="button" data-remove-asset="' + i + '" aria-label="移除 ' + esc(a.name) + '">×</button></div>'
+  ).join("");
+}
+function controls(id) {
+  const direct = id === "direct";
+  const picks = '<button type="button" data-pick="files">选择文件</button>' +
+    '<button type="button" data-pick="folders">选择文件夹</button>';
+  return `<div class="resource-tools">
+    <input type="file" data-files="files" hidden multiple accept="${direct ? Resources.visual : Resources.accept}">
+    <input type="file" data-files="folders" hidden multiple webkitdirectory>
+    ${direct ? picks : `<details class="deskPopup attachPopup">
+      <summary title="添加文件或文件夹" aria-label="添加文件或文件夹">${ic("attach")}</summary>
+      <div class="popupBody">${picks}</div></details>
+      <button type="button" data-cite aria-label="引用素材" title="输入 @ 搜索项目素材">@</button>
+      <button type="submit" class="sendNote" aria-label="${id==="whole"?"保存全片意见":"保存意见"}" title="保存意见">${ic("send")}</button>`}
+    </div><span class="resource-status" role="status"></span>`;
+}
+function form(placeholder, id = slot()) {
+  const whole = id === "whole";
+  return '<form class="feedback" data-resource="' + esc(id) + '"' + (whole ? ' id="whole-form"' : "") +
+    '><textarea rows="' + (whole ? 4 : 2) + '" aria-label="' + (whole ? "全片修改意见" : "修改意见") +
+    '" maxlength="3000" placeholder="' + esc(placeholder) + '" required>' + esc(drafts[id] || "") +
+    '</textarea><div class="resource-draft">' + draftItems(id) + '</div>' + controls(id) + '</form>';
+}
+function statusFor(host, text, error = false) {
+  const el = host.querySelector(".resource-status");
+  el.textContent = text;
+  el.classList.toggle("error",error);
+  if (!host.isConnected && text) toast(text);
+}
+async function addFiles(host, files, entries) {
+  if (busy || importing || submitted() || !canEdit() || (!entries && !files.length)) return;
+  vid()?.pause();
+  saveDraft();
+  importing = true;
+  const id = host.dataset.resource, direct = id === "direct", shot = clip();
+  const list = direct ? [] : batch(id).files;
+  const errors = [];
+  const buttons = [...host.querySelectorAll("button:not(:disabled)")];
+  buttons.forEach(b => b.disabled = true);
+  try {
+    statusFor(host,"正在整理素材…");
+    WorkUI.meter(host.querySelector(".resource-status"),"整理素材");
+    const {chosen, skipped} = await Resources.collect(files,entries,direct ? shot.assets : list,
+      direct ? Resources.visual : Resources.accept);
+    for (const [i,{file,relative}] of chosen.entries()) {
+      statusFor(host,"正在添加 " + (i+1) + " / " + chosen.length + " · " + (relative || file.name));
+      WorkUI.meter(host.querySelector(".resource-status"),"添加素材",i,chosen.length);
+      try {
+        list.push(await Resources.stage(file,relative));
+      } catch (e) { errors.push((relative || file.name) + " · " + e.message); }
+    }
+    if (direct && list.length) {
+      if (!await send({op:"attach",sid:shot.id,tokens:list.map(m => m.token)})) return;
+      refreshAssets();
+    } else if (!direct) host.querySelector(".resource-draft").innerHTML = draftItems(id);
+    statusFor(host, errors.length ? errors.slice(0,2).join("，") :
+      (skipped ? "已跳过 " + skipped + " 个重复、隐藏或不支持的文件" :
+       direct ? "已关联到分镜" : "已添加 " + list.length + " 份 · 输入 @ 引用"), !!errors.length);
+  } catch(e) {
+    statusFor(host,e.message,true);
+  } finally {
+    host.querySelector(".resource-status .taskMeter")?.remove();
+    if (direct) list.forEach(m => Resources.forget(m.token));
+    buttons.forEach(b => b.disabled = false);
+    importing = false;
+    saveIndicator();
+  }
+}
+document.addEventListener("click", e => {
+  const button = e.target.closest("button"), host = button?.closest("[data-resource]");
+  if (!host || busy || importing) return;
+  const id = host.dataset.resource;
+  if (button.dataset.pick) host.querySelector('[data-files="' + button.dataset.pick + '"]').click();
+  if (button.hasAttribute("data-cite")) cite(host.querySelector("textarea"));
+  if (button.hasAttribute("data-remove-asset")) {
+    const {files,refs} = batch(id);
+    const removed = files.splice(Number(button.dataset.removeAsset),1);
+    Resources.remove(refs,removed,[host.querySelector("textarea")]);
+    removed.forEach(m => Resources.forget(m.token));
+    host.querySelector(".resource-draft").innerHTML = draftItems(id);
+    statusFor(host,"");
+    saveIndicator();
+  }
+});
+document.addEventListener("change", e => {
+  if (!e.target.matches("input[data-files]")) return;
+  addFiles(e.target.closest("[data-resource]"),Array.from(e.target.files));
+  e.target.value = "";
+});
+for (const type of ["dragover","dragleave","drop","paste"]) document.addEventListener(type, e => {
+  const host = e.target.closest?.("[data-resource]");
+  if (!host) return;
+  const transfer = e.dataTransfer || e.clipboardData;
+  if (type === "dragleave") {
+    if (!host.contains(e.relatedTarget)) host.classList.remove("dragging");
+    return;
+  }
+  if (!transfer.types.includes("Files")) return;
+  e.preventDefault();
+  host.classList.toggle("dragging",type === "dragover");
+  if (type !== "dragover") addFiles(host,Array.from(transfer.files),Resources.entriesOf(transfer));
+});
 const globalNotes = () =>
   p.notes.filter((n) => n.scope === "global" && n.stage === p.stage);
 const globalCount = () => globalNotes().filter((n) => !n.handled).length;
@@ -144,28 +345,31 @@ function globalPanel() {
     '<section class="whole"><h2>全片修改意见</h2><p>适用于本阶段所有未锁定的镜头。单镜意见仍在对应镜头里处理。</p>' +
     (readOnly
       ? '<p class="amber">所有镜头均已锁定，请先解锁需要修改的镜头。</p>'
-      : '<form id="whole-form"><textarea maxlength="3000" rows="4" required aria-label="全片修改意见" placeholder="例如，减少连续推近，讲故事时多保留人物手势。">' +
-        esc(drafts.whole || "") +
-        '</textarea><button class="primary">保存全片意见</button></form>') +
-    notes
+      : form("例如，减少连续推近，讲故事时多保留人物手势。","whole")) +
+    '<div class="wholeHistory">' + notes
       .map(
         (n) =>
           '<div class="note"><div class="row split"><b>' +
           (n.handled ? "已处理" : "待处理") +
           "</b>" +
           (n.handled ? "" : btn("withdraw:" + n.id, "撤回", "muted")) +
-          "</div><p>" +
-          esc(n.text) +
-          "</p></div>",
+          "</div>" + noteBody(n) + "</div>",
       )
       .join("") +
-    "</section>";
-  if ($("dialog").open) $("#modal").innerHTML = body;
-  else modal(body);
-  $("#whole-form textarea")?.focus();
+    "</div></section>";
+  if ($("dialog").open) {
+    const top = $("dialog").scrollTop;
+    const historyTop = $(".wholeHistory")?.scrollTop || 0;
+    $("#modal").innerHTML = body;
+    $(".wholeHistory").scrollTop = historyTop;
+    $("dialog").scrollTop = top;
+  } else {
+    modal(body);
+    $("#whole-form textarea")?.focus({preventScroll:true});
+  }
 }
 document.addEventListener("input", (e) => {
-  if (e.target.closest("#whole-form")) drafts.whole = e.target.value;
+  if (e.target.matches(".feedback textarea")) { drafts[e.target.form.dataset.resource] = e.target.value; saveIndicator(); }
 });
 const pct = (v) => Math.round(v * 100);
 function zoomRange(cam) {
@@ -182,7 +386,7 @@ function zoomRange(cam) {
     .map((v) => v + "%")
     .join(" → ");
 }
-function cameraPanel(s, large = false) {
+function cameraPanel(s) {
   if (!s.camera || !s.cameraFrames?.length) return "";
   const frames = s.cameraFrames
     .map((f, i) => {
@@ -203,9 +407,7 @@ function cameraPanel(s, large = false) {
         " · " +
         pct(z) +
         "%</span>" +
-        (large
-          ? "<small>+" + f.at.toFixed(2) + "s　" + position + "</small>"
-          : "") +
+        "<small>+" + f.at.toFixed(2) + "s　" + position + "</small>" +
         "</span>"
       );
     })
@@ -216,22 +418,14 @@ function cameraPanel(s, large = false) {
     "</span></div><p>" +
     esc(s.camera.label) +
     "</p>";
-  if (large)
-    return (
-      '<section class="camLarge">' +
-      details +
-      '<div class="camStrip">' +
-      frames +
-      '</div><p class="muted">只看人物底片。位移以画面宽高为基准，贴片保持独立。</p></section>'
-    );
-  return (
-    '<div class="camPanel">' +
-    details +
-    btn("camera", frames, "camStrip", "放大查看人物运镜") +
-    "</div>"
-  );
+  return '<section class="camLarge">' + details + '<div class="camStrip">' + frames +
+    '</div><p class="muted">只看人物底片。位移以画面宽高为基准，贴片保持独立。</p></section>';
 }
+// Keep the image grid, video player, drafts and scroll containers mounted on edits.
 function comments() {
+  return '<div class="noteList">' + commentRows() + '</div>';
+}
+function commentRows() {
   return pending()
     .filter((n) => (tab === 0 ? n.choice === choice : n.sid === clip().id))
     .map(
@@ -241,16 +435,37 @@ function comments() {
           ? btn("jump:" + n.id, tm(n.time) + " · 定位", "when")
           : "待修改") +
         (submitted() ? "" : btn("discard:" + n.id, "撤回", "muted")) +
-        "</div><p>" +
-        esc(n.text) +
-        "</p></div>",
+        "</div>" + noteBody(n) + "</div>",
     )
     .join("");
+}
+function refreshFeedback(saved) {
+  header();
+  const list = $("main .noteList");
+  if (!list) return;
+  const form = $("main .feedback");
+  const pane = tab === 0 ? list : inspectorScroll();
+  const top = pane?.scrollTop;
+  const keepBottom = pane && pane.scrollHeight - pane.clientHeight - top < 2 && top > 0;
+  list.innerHTML = commentRows();
+  if (saved && form === saved) {
+    form.querySelector("textarea").value = "";
+    form.querySelector(".resource-draft").replaceChildren();
+    statusFor(form, "");
+  }
+  if (tab === 0) $(".feedbackTargets").innerHTML = feedbackTargets();
+  if (tab === 1) updateMarker();
+  if (tab === 2) $("#noteCount").textContent = list.childElementCount;
+  if (pane) pane.scrollTop = keepBottom ? pane.scrollHeight : top;
 }
 async function send(data, url = "action") {
   if (busy) return false;
   busy = true;
-  const controls = $$("#action button:not(:disabled), #subtitleSwitch:not(:disabled)");
+  saveIndicator();
+  const surface = $("dialog").open ? $("dialog") : $(".actionBar");
+  surface.classList.add("taskSaving");
+  const delayed = setTimeout(() => WorkUI.meter(surface,"保存并提交"),350);
+  const controls = $$("#action button:not(:disabled), .subtitleSetting button:not(:disabled)");
   controls.forEach(b => b.disabled = true);
   try {
     const result = await fetch(url, {
@@ -283,34 +498,95 @@ async function send(data, url = "action") {
     toast(e.message);
     return false;
   } finally {
+    clearTimeout(delayed);
+    surface.querySelector(":scope > .taskMeter")?.remove();
+    surface.classList.remove("taskSaving");
     busy = false;
+    saveIndicator();
     controls.forEach(b => b.disabled = false);
+    stageActions();
   }
 }
+function saveIndicator() {
+  const draft = [...Object.keys(drafts),...batches.keys()].some(dirty);
+  $("#saveState").innerHTML = ic("save") + (busy ? "正在保存…" : draft ? "有未保存的意见" : "已自动保存");
+}
+const stageNames = {ideas:sections[0], board:sections[1], review:sections[2],
+  directed:"分镜生成", production:"成片制作"};
+function rewindTargets() {
+  if (p.ideaSubmission || p.boardSubmission || p.reviewSubmission) return [];
+  if (p.relayTask && !["failed","offline"].includes(p.relayStatus)) return [];
+  if (["review","production"].includes(p.stage)) return ["board","ideas"];
+  return ["board","directed"].includes(p.stage) ? ["ideas"] : [];
+}
+function stageActions() {
+  const targets = rewindTargets();
+  const undo = p.stageReturn ? btn("rollback:undo",ic("rewind")+"撤销回退","","恢复到"+stageNames[p.stageReturn.stage]) : "";
+  $("#stageActions").innerHTML = targets.length ?
+    `<details class="deskPopup rewindMenu">
+      <summary>${ic("rewind")}回退${ic("down")}</summary>
+      <div class="popupBody">${targets.map(t=>btn("rollback:"+t,"回退到"+stageNames[t])).join("")}${undo}</div>
+    </details>` : undo;
+}
+function confirmStageChange(target) {
+  $(".rewindMenu")?.removeAttribute("open");
+  const undo = target==="undo";
+  if (undo ? !p.stageReturn : !rewindTargets().includes(target)) return;
+  if ([...Object.keys(drafts),...batches.keys()].some(dirty))
+    return toast("请先保存或清空未保存的意见和附件。");
+  vid()?.pause();
+  const name = stageNames[undo ? p.stageReturn.stage : target];
+  const detail = target==="board" ? "保留当前分镜、锁定镜头和制作设置。重新确认分镜后才会制作新版。" :
+    "保留原片、字幕和两套提案。可以修改提案或重选方案，重新确认后再生成分镜。";
+  const count = pending().length;
+  modal(`<section class="rewindConfirm">
+    <h2>${undo?"撤销回退，恢复到":"回退到"}${name}？</h2>
+    <p>${undo?"将恢复回退前的项目状态和意见，不会自动提交任务。":detail}</p>
+    ${undo?"":`<p class="rewindHint">后续阶段的成果${count?"和 "+count+" 条待提交意见":""}将归档。下次保存修改或确认前，可撤销回退。</p>`}
+    <div role="status"></div>
+    <div class="row">${btn("cancelRollback","取消","outline")}${btn("confirmRollback:"+target+":"+p.revision,undo?"确认撤销":"确认回退","primary")}</div>
+  </section>`);
+}
+async function changeStage(target, revision) {
+  const panel = $(".rewindConfirm");
+  if (!panel || p.revision!==Number(revision)) return toast("项目已更新，请刷新后重试。");
+  const undo = target==="undo";
+  const data = undo ? {op:"undoRollback",id:p.stageReturn?.id} : {op:"rollback",target};
+  if (!await send({...data,from:p.stage,confirmed:true})) {
+    panel.querySelector('[role="status"]').textContent = $("#toast").textContent;
+    return;
+  }
+  $("dialog").close();
+  images = p.revision;
+  tab = latest();
+  idx = filter = at = 0;
+  box = drag = null;
+  marking = false;
+  choice = p.selected ?? p.stageReturn?.choice ?? 0;
+  drafts = {};
+  batches.clear();
+  draw();
+  scrollTo(0,0);
+  toast((undo?"已恢复到":"已回退到")+stageNames[p.stage]);
+}
 function header() {
-  $("#title").textContent = p.title;
-  $('nav').innerHTML = sections
-    .map(
-      (s, i) =>
-        '<button data-act="tab:' +
-        i +
-        '" class="' +
-        (tab === i ? "cur" : "") +
-        '" ' +
-        (i > latest() ? "disabled" : "") +
-        ">" +
-        s +
-        "</button>",
-    )
-    .join("");
+  stageActions();
+  Workspace.project(p);
+  saveIndicator();
+  $("#title").textContent = displayProjectTitle(p.title).replace(/ · 特效包装$/,"");
+  $("nav").innerHTML = sections.map((name,i) =>
+    `<button data-act="tab:${i}" class="${tab===i?"cur":i<latest()?"done":""}"
+       ${tab===i?'aria-current="step"':""} ${i>latest()?"disabled":""}>
+       <span aria-hidden="true">${i<latest() && tab!==i?ic("check"):i+1}</span>${name}</button>`
+  ).join('<i aria-hidden="true"></i>');
   let actions =
     canEdit() && tab > 0
       ? btn(
           "global",
-          "全片意见" + (globalCount() ? " · " + globalCount() : ""),
+          ic("note") + "全片意见" + (globalCount() ? " · " + globalCount() : ""),
           globalCount() ? "active" : "outline",
         )
-      : '<span class="saved muted">' + ic("save") + " 已保存</span>";
+      : "";
   if (submitted()) {
     actions = btn("batch", "本轮意见 · " + pending().length, "outline") +
       (retryButton() || '<span class="batch-state" role="status">' +
@@ -326,26 +602,32 @@ function header() {
     const ns = pending().length;
     if (ns) {
       actions += btn("batch", "汇总 · " + ns, "outline") +
-        btn(submitOps[tab], ic("send") + "统一提交修改", "primary", "统一提交修改");
+        btn(submitOps[tab], "提交修改 · " + ns + ic("arrow"), "primary", "统一提交修改");
     } else if (tab === 0) {
-      actions += btn("choose", "确认创意，生成分镜", "primary");
+      actions += btn("choose", "确认创意，生成分镜" + ic("arrow"), "primary");
     } else if (tab === 1) {
-      actions += btn("approve", "确认分镜，开始制作", "primary");
+      actions += btn("approve", "确认分镜，开始制作" + ic("arrow"), "primary");
     } else {
-      actions += '<button type="button" data-act="submitReview" class="primary" title="先保存全片意见或画面批注" disabled>' +
-        ic("send") + "统一提交修改</button>";
+      actions += downloadFilm(p.versions.find(v=>v.id===p.active));
     }
   } else if (tab === latest() && p.relayTask && p.stage !== "analysis") {
     actions = retryButton() || '<span class="batch-state" role="status">' + esc(taskName()) + " · " +
-      (p.relayStatus === "sending" ? "发送中" : p.relayStatus === "unknown" ? "待确认" : "已排队") + "</span>";
-  } else if (tab < latest())
+      (p.relayStatus === "sending" ? "发送中" : p.relayStatus === "unknown" ? "待确认" : p.relayStatus === "waiting" ? "已排队" : "处理中") + "</span>";
+  } else if (tab < latest()) {
+    const target = ["ideas","board"][tab];
+    if (rewindTargets().includes(target)) actions += btn("rollback:"+target,"回退至此步骤");
     actions += btn(
       "tab:" + latest(),
       "返回" + sections[latest()] + " →",
       "outline",
     );
+  }
   $("#action").innerHTML = actions;
-  if(tab===2 && $('[data-act="template"]'))$('[data-act="template"]').disabled=templateBlocked();
+  if(tab===2 && $('[data-act="template"]')) {
+    $('[data-act="template"]').disabled=templateBlocked();
+    const extra=$(".reviewTools .extraDownload");
+    if(extra) extra.hidden=!templateBlocked();
+  }
 }
 const wait = (h, t) =>
   '<section class="empty"><h2>' + h + "</h2><p>" + t + "</p></section>";
@@ -368,6 +650,48 @@ function setIdeaSize(size) {
     b.setAttribute("aria-pressed", b.dataset.size === size));
   try { localStorage.setItem(sizeKey, size); } catch { /* Keep the session choice. */ }
 }
+function ideaColumns() {
+  return p.ideas
+      .map((it, i) =>
+        btn(
+          "select:" + i,
+          '<span class="tag">' +
+            (i ? "B" : "A") +
+            '</span><span class="directionName">' +
+            esc(it.name) +
+            "</span>" +
+            (choice === i ? ic("ok") : ""),
+          "column " + (choice === i ? "active" : ""),
+        ),
+      )
+      .join("");
+}
+function feedbackTargets() {
+  const notes = pending();
+  return p.ideas.map((idea, i) => {
+    const count = notes.filter(n => n.choice === i).length;
+    const label = "方案 " + (i ? "B" : "A");
+    const hasDraft = i !== choice && dirty("0-" + i);
+    return '<button type="button" data-act="select:' + i + '" aria-pressed="' +
+      (choice === i) + '" title="' + esc(idea.name) + '">' + label +
+      (hasDraft ? " · 草稿" : count ? " · " + count : "") + '</button>';
+  }).join("");
+}
+function ideaFeedback() {
+  return '<div class="row split"><h2>修改建议</h2>' +
+    '<div role="group" aria-label="反馈方案" class="feedbackTargets">' + feedbackTargets() + '</div></div>' +
+    '<div class="feedbackName">' + esc(p.ideas[choice].name) + '</div>' +
+    (submitted() ? "" : form("想调整哪里？也可以说明想借用另一套方案的哪些元素。") +
+      '<small>可分条保存，最后在底部统一提交。</small>') + comments();
+}
+function selectIdea(i) {
+  if (choice === i) return;
+  choice = i;
+  // Keep all twelve preview images mounted while switching feedback targets.
+  $(".choice").innerHTML = ideaColumns();
+  $(".ideaDock").innerHTML = ideaFeedback();
+  $(".ideaDock").scrollTop = 0;
+}
 function ideas() {
   if (!p.ideas.length)
     return projectIntro();
@@ -378,7 +702,8 @@ function ideas() {
       ? "16∶9"
       : p.width / r + "∶" + p.height / r;
   return (
-    (submitted() ? '<div class="hint" role="status">' + esc(notice()) + '</div>' : '') +
+    (submitted() ? taskNotice() : '') +
+    (canEdit() ? '<div class="ideaDesk">' : "") +
     '<section class="ideas" data-size="' + ideaSize +
     '" style="--frame-ratio:' + (p.width / p.height) + '">' +
     '<div class="intro"><div><h1>' + (canEdit() ? "选择创意方向" : "创意提案") +
@@ -394,20 +719,7 @@ function ideas() {
       '" aria-pressed="' + (key === ideaSize) + '">' + label + '</button>'
     ).join("") +
     '</div></div><div class="choice">' +
-    p.ideas
-      .map((it, i) =>
-        btn(
-          "select:" + i,
-          '<span class="tag">' +
-            (i ? "B" : "A") +
-            '</span><span class="directionName">' +
-            esc(it.name) +
-            "</span>" +
-            (choice === i ? ic("ok") : ""),
-          "column " + (choice === i ? "active" : ""),
-        ),
-      )
-      .join("") +
+    ideaColumns() +
     "</div>" +
     p.slots
       .map(
@@ -426,27 +738,41 @@ function ideas() {
           "</div>",
       )
       .join("") +
-    (canEdit()
-      ? comments() + (submitted() ? "" :
-        form(
-          "给「" +
-            p.ideas[choice].name +
-            "」提修改意见，或说明想借用另一套的哪些元素",
-        ))
-      : "") +
-    "</section>"
+    "</section>" +
+    (canEdit() ? '<aside class="ideaDock" aria-label="创意反馈">' + ideaFeedback() + '</aside></div>' : "")
   );
 }
-const lock = (s) =>
-  btn(
-    "lock",
-    ic("lock") + (s.locked ? "已锁定" : "锁定"),
-    s.locked ? "active" : "outline",
-  );
+const lock = s => btn("lock",ic(s.locked?"lock":"unlock"),s.locked?"active icon":"icon",
+  s.locked?"解锁场景":"锁定场景");
 function subtitleHelp() {
   return p.burnSubtitles
     ? "试制和成片会显示字幕。原片已有字幕时建议关闭。"
     : "不额外叠加字幕，仍可单独下载 SRT。";
+}
+const rhythms = {low:"低频", normal:"正常", high:"高频"};
+const rhythmHints = {
+  low:"开场、转场和关键动作配音效，其他地方多留白。",
+  normal:"跟随主要动作和信息落点，给口播留出空间。",
+  high:"主要动作之外，为次级动作和连贯操作增加轻音效。",
+};
+function musicHelp() {
+  return p.generateBgm ? "生成原创配乐，口播时自动压低音乐。" : "保留原片声音和动作音效，不额外配乐。";
+}
+function soundSettings() {
+  const disabled = canEdit() && !submitted() ? "" : "disabled";
+  const current = p.sfxDensity || "normal";
+  return `<div class="subtitleSetting">
+    <div><b id="bgmLabel">生成背景音乐</b><small id="bgmHint">${musicHelp()}</small></div>
+    <button type="button" role="switch" id="bgmSwitch" data-act="setBgm" aria-labelledby="bgmLabel"
+      aria-describedby="bgmHint" aria-checked="${!!p.generateBgm}" ${disabled}></button>
+  </div>
+  <div class="subtitleSetting">
+    <div><b id="sfxLabel">音效节奏</b><small id="sfxHint">${rhythmHints[current]}</small></div>
+    <div class="sfxOptions" role="group" aria-labelledby="sfxLabel" aria-describedby="sfxHint">
+      ${Object.entries(rhythms).map(([key,name]) =>
+        `<button type="button" data-act="setSfxDensity:${key}" aria-pressed="${key===current}" ${disabled}>${name}</button>`).join("")}
+    </div>
+  </div>`;
 }
 function subtitleSetting() {
   return `<div class="subtitleSetting">
@@ -456,78 +782,159 @@ function subtitleSetting() {
       ${canEdit() && !submitted() ? "" : "disabled"}></button>
   </div>`;
 }
+// Reuse only the confirmed board already on this page. Delivery receipts
+// indicate queue state, never how many frames the renderer has finished.
+let packView;
+const showPackaging = () =>
+  p.stage === "production" && !["failed","offline"].includes(p.relayStatus) && (WorkUI.active(p.relayStatus) ||
+    p.productionProgress?.percent > 0);
+function updatePackaging(status) {
+  const panel = $(".packView");
+  if (!panel) return;
+  const bar = panel.querySelector("progress");
+  const percent = status ? status.percent : 0;
+  panel.querySelector(".packPhase").textContent = status?.label || "分镜已确认 · 等待制作";
+  panel.querySelector(".packPercent").textContent = percent == null ? "已暂停" : "总进度 " + percent + "%";
+  if (percent != null) bar.value = percent;
+  bar.hidden = percent == null;
+  panel.querySelector('[role="status"]').textContent = percent == null ? "" :
+    percent > 0 ? "审阅版完成后本页自动更新。" : notice();
+  packView?.update(status?.sid);
+}
+function productionNotice() {
+  if (p.stage !== "production") return "";
+  const message = '<div class="hint" role="status">' + esc(notice()) + "</div>";
+  if (!showPackaging()) return message;
+  return `<section class="packView">
+    <div class="row split"><h2>特效包装</h2><small>已确认 ${p.scenes.length} 镜 · ${p.burnSubtitles ? "生成字幕" : "不叠加字幕"} · ${p.generateBgm ? "生成配乐" : "不加配乐"} · ${rhythms[p.sfxDensity || "normal"]}音效</small></div>
+    <div class="workMeter">
+      <div class="row split"><span class="packPhase"></span><strong class="packPercent"></strong></div>
+      <progress max="100" value="0" aria-label="特效包装总进度"></progress>
+    </div>
+    <canvas width="1080" height="616" aria-label="本项目已确认分镜的合成示意"></canvas>
+    <div role="status">${esc(notice())}</div>
+  </section>`;
+}
+// Browsing or filtering the list must not restart the animation or change
+// the sequence of the approved shots.
+function refreshShotList() {
+  if (!$(".packView, .projectProof")) return draw();
+  const next = document.createElement("template");
+  next.innerHTML = board();
+  $(".board").replaceWith(next.content.querySelector(".board"));
+}
+const missing = a => a.need && !a.assets.length;
+function shotMarker(a) {
+  if (a.locked) return ic("lock");
+  if (missing(a)) return '<span class="amber">◷</span>';
+  return pending().some(n => n.sid === a.id) ? '<b class="amber">●</b>' : "<b></b>";
+}
+function filterTabs() {
+  const counts = [p.scenes.length,p.scenes.filter(missing).length,p.scenes.filter(s=>s.locked).length];
+  return ["全部","待补素材","已锁定"].map((name,i)=>
+    `<button data-act="filter:${i}" aria-pressed="${i===filter}">${name} ${counts[i]}</button>`).join("");
+}
+function updateMarker() {
+  $(".shotFilters").innerHTML=filterTabs();
+  const row = $(".shot.active");
+  const shots = $(".shots");
+  if (!matchesFilter(clip())) {
+    row?.remove();
+    if (!shots.querySelector(".shot, .empty"))
+      shots.insertAdjacentHTML("beforeend", wait("暂无匹配分镜", ""));
+  } else if (row) {
+    row.lastElementChild.outerHTML = shotMarker(clip());
+  } else {
+    // Removing the last attachment can put this shot back in the filtered list.
+    shots.querySelector(".empty")?.remove();
+    const next = $$(".shots .shot").find(el => +el.dataset.act.split(":")[1] > idx);
+    (next || shots).insertAdjacentHTML(next ? "beforebegin" : "beforeend", shotRow(clip(), idx));
+  }
+}
+function assetRows(s, editable) {
+  return (s.need
+      ? '<p class="' +
+        (missing(s) ? "amber" : "green") +
+        '">' +
+        esc(s.need) +
+        "</p>"
+      : "") +
+    s.assets
+      .map(
+        (a, i) =>
+          '<div class="row split">' + linkFor(a) +
+          (editable ? btn("detach:" + i, "移除") : "") +
+          "</div>",
+      )
+      .join("");
+}
+function inspectorScroll() {
+  const body = $("main .inspectorBody");
+  return body?.clientHeight ? body : $("main aside");
+}
+function refreshAssets() {
+  const pane = inspectorScroll();
+  const top = pane.scrollTop;
+  const bottom = pane.scrollHeight - pane.clientHeight - top < 2 && top > 0;
+  $(".shotAssets").innerHTML = assetRows(clip(), true);
+  updateMarker();
+  pane.scrollTop = bottom ? pane.scrollHeight : top;
+}
+const matchesFilter = a => filter === 1 ? missing(a) : filter === 2 ? a.locked : true;
+function shotRow(a, i) {
+  if (!matchesFilter(a)) return "";
+  return (
+    '<div role="button" tabindex="0" data-act="shot:' +
+    i +
+    '" class="shot ' +
+    (i === idx ? "active" : "") +
+    '"><span>' +
+    esc(a.id) +
+    "</span>" +
+    img(a.image) +
+    '<div><div class="row"><time>' +
+    tm(a.start) +
+    " – " +
+    tm(a.end) +
+    '</time><span class="kind">' +
+    esc(a.kind) +
+    "</span></div><p>" +
+    esc(a.text) +
+    "</p>" +
+    "</div>" +
+    shotMarker(a) +
+    "</div>"
+  );
+}
 function board() {
   if (!p.scenes.length)
-    return wait("已确认「" + esc(p.ideas[choice].name) + "」", notice());
+    return proofPending() ? taskNotice() : wait("已确认「" + esc(p.ideas[choice].name) + "」", esc(notice()));
   const s = clip(),
-    missing = (a) => a.need && !a.assets.length,
     editable = canEdit() && !s.locked && !submitted();
-  let rows = p.scenes
-    .map((a, i) => {
-      if ((filter === 1 && !missing(a)) || (filter === 2 && !a.locked))
-        return "";
-      return (
-        '<div role="button" tabindex="0" data-act="shot:' +
-        i +
-        '" class="shot ' +
-        (i === idx ? "active" : "") +
-        '"><span>' +
-        esc(a.id) +
-        "</span>" +
-        img(a.image) +
-        '<div><div class="row"><time>' +
-        tm(a.start) +
-        " – " +
-        tm(a.end) +
-        '</time><span class="kind">' +
-        a.kind +
-        "</span></div><p>" +
-        esc(a.text) +
-        "</p>" +
-        (a.camera
-          ? '<div class="camLine">' +
-            esc(a.camera.label) +
-            "　" +
-            zoomRange(a.camera) +
-            "</div>"
-          : "") +
-        "</div>" +
-        (a.locked
-          ? ic("lock")
-          : missing(a)
-            ? '<span class="amber">◷</span>'
-            : pending().some((n) => n.sid === a.id)
-              ? '<b class="amber">●</b>'
-              : "<b></b>") +
-        "</div>"
-      );
-    })
-    .join("");
+  const rows = p.scenes.map(shotRow).join("");
   return (
-    (submitted() ? '<div class="hint">' + esc(notice()) + "</div>" : "") +
-    (p.stage === "production"
-      ? '<div class="hint">' + esc(notice()) + "</div>"
-      : "") +
+    (submitted() ? taskNotice() : "") +
+    productionNotice() +
     '<section class="board"><div class="shots"><div class="row split tools"><div class="row"><h2>分镜脚本</h2><small>' +
     p.scenes.length +
-    ' 个场景</small></div><div class="row">' +
-    ["全部", "待补素材", "已锁定"]
-      .map((x, i) => btn("filter:" + i, x, i === filter ? "active" : "outline"))
-      .join("") +
-    "</div></div>" +
-    subtitleSetting() +
+    ' 个场景</small></div>' +
+    '<details class="deskPopup productionOptions"><summary>' + ic("options") + '制作选项</summary>' +
+    '<div class="popupBody">' + subtitleSetting() + soundSettings() + '</div></details></div>' +
+    '<div class="shotFilters" role="group" aria-label="筛选分镜">' + filterTabs() + '</div>' +
     (rows || wait("暂无匹配分镜", "")) +
     '</div><aside><div class="row split"><h2>场景 ' +
     esc(s.id) +
     "</h2>" +
     (canEdit() && !submitted() ? lock(s) : "") +
-    "</div>" +
-    btn("enlarge", img(s.image), "image") +
-    (canEdit() && !submitted() ? btn("trial",ic("play")+" 动态分镜预演","outline") : "") +
-    cameraPanel(s) +
-    "<div><h3>画面设计</h3><p>" +
-    esc(s.description) +
-    "</p></div><div>" +
+    '</div><div class="inspectorBody">' +
+    btn("enlarge", img(s.image), "image","放大查看分镜") +
+    '<div class="sceneTransport">' +
+    (canEdit() && !submitted() ? btn("trial",ic("play"),"icon","动态分镜预演") : "") +
+    `<time>${tm(s.start)} – ${tm(s.end)}</time><span class="sceneTrack" aria-hidden="true"
+      style="--start:${100*s.start/p.duration}%;--span:${100*(s.end-s.start)/p.duration}%"></span>` +
+    btn("enlarge", ic("expand"),"icon","全屏查看分镜") + '</div>' +
+    '<details class="sceneDesign"><summary><b>画面设计</b><span>' + esc(s.description) +
+    '</span></summary><p>' + esc(s.description) + '</p><div class="sceneWords">对应口播　' + esc(s.text) + '</div>' +
     (s.beats || [])
       .map(
         ([t, v]) =>
@@ -538,31 +945,13 @@ function board() {
           "</div>",
       )
       .join("") +
-    "</div><hr><h3>补充素材</h3>" +
-    (s.need
-      ? '<p class="' +
-        (missing(s) ? "amber" : "green") +
-        '">' +
-        esc(s.need) +
-        "</p>"
-      : "") +
-    s.assets
-      .map(
-        (a, i) =>
-          '<div class="row split"><a href="' +
-          esc(a.file) +
-          '" target="_blank" rel="noopener">' +
-          esc(a.name) +
-          " ↗</a>" +
-          (editable ? btn("detach:" + i, "移除") : "") +
-          "</div>",
-      )
-      .join("") +
-    (editable
-      ? '<label class="upload">＋ 添加图片或视频<input hidden type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm"></label>' +
-        comments() +
-        form("修改这个分镜…")
-      : submitted() ? comments() : "") +
+    '</details>' +
+    (s.camera && s.cameraFrames?.length ? btn("camera","<b>人物运镜</b><span>"+esc(zoomRange(s.camera))+"</span>","cameraSummary","查看人物运镜") : "") +
+    '<details class="sceneMaterials" ' + (missing(s)||s.assets.length?"open":"") + '><summary>补充素材</summary>' +
+    '<div class="shotAssets">' + assetRows(s, editable) + '</div>' +
+    (editable ? '<div class="resource-direct" data-resource="direct">' + controls("direct") + '</div>' : "") +
+    '</details>' + (editable || submitted() ? comments() : "") +
+    "</div>" + (editable ? form("写下这个镜头的修改意见…") : "") +
     "</aside></section>"
   );
 }
@@ -582,22 +971,24 @@ function inspector() {
     esc(s.id) +
     "</h2>" +
     (submitted() ? "" : lock(s)) +
-    "</div><time>" +
+    '</div><div class="inspectorBody"><time>' +
     tm(s.start) +
     " – " +
     tm(s.end) +
     "</time><hr><div><h3>对应口播</h3><p>" +
     esc(s.text) +
-    "</p></div>" + composition(s) + "<hr><h3>画面批注　<small>" +
+    "</p></div>" + composition(s) + "<hr><h3>画面批注　<small id='noteCount'>" +
     notes.length +
     "</small></h3>" +
-    comments() +
+    comments() + "</div>" +
     (submitted()
-      ? '<div class="batch-message" role="status">' + notice() + '</div>'
+      ? proofPending() ? '<div class="projectProof proofMini"></div>' :
+        '<div class="batch-message" role="status">' + esc(notice()) + '</div>'
       : s.locked
       ? '<p class="muted">如需修改，请先解锁。</p>'
       : form("暂停后输入意见，可圈选画面…"));
   $('[data-act="pen"]').disabled = submitted();
+  showProjectProof();
   $("#number").textContent = (idx + 1) + " / " + p.scenes.length;
   $$(".strip button").forEach((b, i) =>
     b.classList.toggle("active", i === idx),
@@ -717,7 +1108,7 @@ function review() {
     drag = null;
     if (box[2] - box[0] < 0.008 || box[3] - box[1] < 0.008) box = null;
     mark();
-    $("textarea")?.focus();
+    $("main textarea")?.focus({preventScroll:true});
   };
   m.onpointercancel = () => {
     drag = null;
@@ -735,16 +1126,53 @@ function draw() {
       previous.onplay = previous.onpause = null;
     previous.pause();
   }
+  packView?.destroy();
+  packView = null;
   header();
   if (tab === 2) return review();
+  if (showPackaging()) filter = 0;
   $("main").innerHTML = tab === 0 ? ideas() : board();
+  showProjectProof();
+  const canvas = $(".packView canvas");
+  if (canvas) {
+    updatePackaging(p.productionProgress);
+    const shots = p.scenes.map((scene, i) => {
+      const img = $(`.board .shot[data-act="shot:${i}"] img`);
+      if (!img || !/^boards\/[^/]+\.(png|jpe?g|webp)$/i.test(scene.image) ||
+          !localImage(scene.image) || img.src !== new URL(scene.image.split("/").map(encodeURIComponent).join("/") + "?r=" + images, location.href).href)
+        return {scene, img:new Image()};
+      return {scene, img};
+    });
+    import("/rough-view.js").then(({mountPackaging}) => {
+      if (canvas.isConnected) packView = mountPackaging(canvas, shots, p);
+    }).catch(() => { canvas.hidden = true; });
+  }
 }
 async function act(action) {
   const [k, id, j] = action.split(":"),
     s = clip();
+  if (importing) return toast("正在添加素材，请稍候。");
   if (k === "ideaSize") return setIdeaSize(id);
   saveDraft();
   if (busy || submitting) return;
+  if (k === "rollback") return confirmStageChange(id);
+  if (k === "cancelRollback") return $("dialog").close();
+  if (k === "confirmRollback") return changeStage(id,j);
+  if (k === "setSfxDensity" || k === "setBgm") {
+    if (tab !== 1 || !canEdit() || submitted()) return;
+    if (k === "setBgm") {
+      if (await send({op:k, enabled:!p.generateBgm})) {
+        $("#bgmSwitch").setAttribute("aria-checked", String(p.generateBgm));
+        $("#bgmHint").textContent = musicHelp();
+        toast(p.generateBgm ? "已开启背景音乐" : "已关闭背景音乐");
+      }
+    } else if (id !== (p.sfxDensity || "normal") && await send({op:k, density:id})) {
+      $$(".sfxOptions button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.act === k+":"+p.sfxDensity)));
+      $("#sfxHint").textContent = rhythmHints[p.sfxDensity];
+      toast("音效节奏已设为" + rhythms[p.sfxDensity]);
+    }
+    return;
+  }
   if (k === "setSubtitles") {
     if (tab !== 1 || !canEdit() || submitted()) return;
     if (await send({ op:k, enabled:!p.burnSubtitles })) {
@@ -775,21 +1203,23 @@ async function act(action) {
     }
     return;
   }
+  if (k === "lock" && !s.locked && dirty(slot())) return toast("请先保存或清空该镜头的意见和附件。");
   const advancing = ["choose", "approve", "restore"].includes(k);
   if (advancing || submitOps.includes(k)) {
     if (!canEdit() || submitted()) return;
     vid()?.pause();
-    if (tab > 0 && drafts.whole?.trim()) {
+    if (tab > 0 && dirty("whole")) {
       globalPanel();
       return toast("有未保存的全片意见，请先保存或清空。");
     }
-    const draft = (tab ? p.scenes : p.ideas).findIndex((v,i) => drafts[tab + "-" + (tab ? v.id : i)]?.trim());
+    const draft = (tab ? p.scenes : p.ideas).findIndex((v,i) => dirty(tab + "-" + (tab ? v.id : i)));
     if (draft >= 0) {
       $("dialog").close();
       if (tab === 2) seek(p.scenes[draft].start);
+      else if (tab === 0) selectIdea(draft);
       else {
-        if (tab === 1) { filter = 0; idx = draft; }
-        else choice = draft;
+        filter = 0;
+        idx = draft;
         draw();
       }
       $("main textarea")?.focus();
@@ -806,11 +1236,21 @@ async function act(action) {
     const ok = await send({op: k, notify: true});
     submitting = false;
     refreshBatch();
+    if (ok && tab !== 2 && proofPending()) scrollTo(0, 0);
     if (ok && batchFor(p)) toast(notice());
     return;
   }
   if (k === "global") return globalPanel();
-  if (k === "camera") return modal(cameraPanel(s, true));
+  if (k === "camera") return modal(cameraPanel(s));
+  if (k === "detach" || k === "discard" || k === "withdraw") {
+    const assets = k === "detach" ? [s.assets[id]] : p.notes.find(n => n.id === id)?.assets || [];
+    const used = new Set([...batches].flatMap(([name,b]) =>
+      Object.values(Resources.used(b.refs, drafts[name] || "")).flat()));
+    if (assets.some(a => used.has(a.file))) {
+      const msg = "未保存的意见正在引用这份素材，请先保存意见或删除引用。";
+      return $("dialog").open && $("#whole-form") ? statusFor($("#whole-form"),msg,true) : toast(msg);
+    }
+  }
   if (k === "withdraw") {
     if (await send({ op: "discard", id })) {
       header();
@@ -832,8 +1272,7 @@ async function act(action) {
   }
   if (k === "select") {
     if (!canEdit()) return toast("风格已确认");
-    choice = +id;
-    return draw();
+    return selectIdea(+id);
   }
   if (k === "zoom")
     return modal(
@@ -851,11 +1290,13 @@ async function act(action) {
       (a) => !filter || (filter === 1 ? a.need && !a.assets.length : a.locked),
     );
     if (i >= 0) idx = i;
-    return draw();
+    refreshShotList();
+    $(".shotFilters").scrollIntoView({block:"nearest"});
+    return;
   }
   if (k === "shot") {
     idx = +id;
-    return draw();
+    return refreshShotList();
   }
   if (k === "skip" || k === "next" || k === "back")
     return seek(
@@ -910,10 +1351,21 @@ async function act(action) {
           sid: s?.id,
         });
   if (!ok) return;
-  if (k === "choose") {
+  if (k === "choose" || k === "approve") {
     tab = 1;
     scrollTo(0, 0);
   }
+  if (k === "lock" && tab === 1) {
+    const next = document.createElement("template");
+    next.innerHTML = board();
+    const pane = $(".board aside");
+    const top = inspectorScroll().scrollTop;
+    pane.replaceChildren(...next.content.querySelector("aside").childNodes);
+    inspectorScroll().scrollTop = top;
+    return updateMarker();
+  }
+  if (k === "detach") return refreshAssets();
+  if (k === "discard") return refreshFeedback();
   if (notify && p.relayTask) toast(notice());
   if (tab === 2 && k !== "restore") {
     header();
@@ -930,65 +1382,96 @@ document.onkeydown = (e) => {
 document.onfocusin = (e) => {
   if (e.target.matches("textarea")) vid()?.pause();
 };
-document.onchange = async (e) => {
-  if (e.target.type !== "file" || !e.target.files.length) return;
-  const f = e.target.files[0];
-  toast("正在添加素材…");
-  if (
-    await send(
-      f,
-      "upload?sid=" + clip().id + "&name=" + encodeURIComponent(f.name),
-    )
-  ) {
-    saveDraft();
-    draw();
-    toast("已关联到分镜");
-  }
-};
 document.onsubmit = async (e) => {
+  const host = e.target;
+  if (!host.matches(".feedback")) return;
   e.preventDefault();
+  if (busy || submitting || importing || !canEdit() || submitted()) return;
   vid()?.pause();
-  const text = e.target.querySelector("textarea").value.trim();
-  if (e.target.id === "whole-form") {
-    if (text && (await send({ op: "note", scope: "global", text }))) {
-      delete drafts.whole;
-      header();
-      $("dialog").close();
-      toast("全片意见已保存。全部标完后，点击「统一提交修改」。");
-    }
-    return;
-  }
-  if (
-    text &&
-    (await send({ op: "note", choice, sid: clip()?.id, time: at, box, text }))
-  ) {
-    delete drafts[slot()];
-    toast("意见已保存。全部标完后，点击「统一提交修改」。");
+  const id = host.dataset.resource, field = host.querySelector("textarea");
+  const text = field.value.trim();
+  if (!text) return statusFor(host,"请填写修改意见。",true);
+  const {files,refs} = batch(id);
+  const note = {op:"note",text,tokens:files.map(m => m.token),mentions:Resources.used(refs,text)};
+  if (id === "whole") note.scope = "global";
+  else Object.assign(note,{choice,sid:clip()?.id,time:at,box});
+  field.readOnly = true;
+  const ok = await send(note);
+  field.readOnly = false;
+  if (!ok) return statusFor(host,$("#toast").textContent || "保存失败，请重试。",true);
+  files.forEach(m => Resources.forget(m.token));
+  batches.delete(id);
+  delete drafts[id];
+  if (id === "whole") {
+    const y = scrollY;
+    $("dialog").close();
+    header();
+    scrollTo(scrollX, y);
+    toast("全片意见已保存。全部标完后，点击底部「提交修改」。");
+  } else {
+    toast("意见已保存。全部标完后，点击底部「提交修改」。");
+    refreshFeedback(host);
     if (tab === 2) {
-      header();
-      inspector();
       box = null;
       marking = false;
       mark();
-    } else draw();
+    }
   }
 };
-document.addEventListener("DOMContentLoaded", () => {
-  fetch("project")
-  .then((r) => r.json())
-  .then((o) => {
-    p = o;
-    images = p.revision;
-    tab = location.hash === "#ideas" && p.ideas.length ? 0 : latest();
-    choice = p.selected ?? 0;
-    draw();
-  })
-  .catch((e) => toast(e.message));
+// Restore local edits only within the tab and the exact project revision left.
+const deskKey = "sixultra.editor:"+location.pathname;
+function rememberDesk() {
+  if (!p || busy || importing || submitting) return false;
+  saveDraft();
+  try {
+    sessionStorage.setItem(deskKey, JSON.stringify({
+      revision:p.revision,stage:p.stage,active:p.active,title:p.title,
+      tab,idx,choice,at,box,filter,drafts,batches:[...batches],scroll:scrollY
+    }));
+    return true;
+  } catch {
+    return ![...Object.keys(drafts),...batches.keys()].some(dirty);
+  }
+}
+Workspace.beforeLeave(()=>{
+  if(rememberDesk()) return true;
+  toast(busy || importing || submitting ? "正在保存，请稍后切换。" : "有未保存的批注，请先保存后切换。");
+  return false;
 });
+window.addEventListener("pagehide",rememberDesk);
+function resumeDesk() {
+  try {
+    const state = JSON.parse(sessionStorage.getItem(deskKey));
+    sessionStorage.removeItem(deskKey);
+    if (!state || state.title!==p.title || state.stage!==p.stage || state.active!==p.active ||
+        state.revision!==p.revision || state.tab>latest() || location.hash==="#ideas" && state.tab!==0) return;
+    ({tab,idx,choice,at,box,filter,drafts}=state);
+    for (const [id,items] of state.batches) batches.set(id,items);
+    if(state.scroll) requestAnimationFrame(()=>scrollTo(0,state.scroll));
+  } catch { /* Unavailable storage should not block opening a project. */ }
+}
+async function loadProject() {
+  try {
+    p = await WorkUI.readStatus("project");
+  } catch {
+    const msg = document.createElement("p");
+    msg.className = "hint";
+    msg.textContent = "暂时无法读取项目，4 秒后重试。";
+    $("main").replaceChildren(msg);
+    setTimeout(loadProject,4000);
+    return;
+  }
+  images = p.revision;
+  tab = location.hash === "#ideas" && p.ideas.length ? 0 : latest();
+  choice = p.selected ?? p.stageReturn?.choice ?? 0;
+  resumeDesk();
+  draw();
+}
+document.addEventListener("DOMContentLoaded",loadProject);
 
 // Only follow a confirmed handoff. Never reset an editor or replace unsaved notes.
 let following = false;
-setInterval(async () => {
+async function followProject() {
   if (
     following ||
     busy ||
@@ -1000,34 +1483,48 @@ setInterval(async () => {
     return;
   following = true;
   const before = p, beforeTab = tab;
+  let latestState;
   try {
-    const res = await fetch("project", { cache: "no-store" });
-    if (!res.ok) return;
-    const latestState = await res.json();
+    latestState = await WorkUI.readStatus("project");
     if (
       busy ||
       p !== before ||
       tab !== beforeTab ||
       ($("dialog").open && !submitted()) ||
       latestState.title !== p.title ||
-      latestState.revision < p.revision ||
-      (latestState.revision === p.revision &&
-        latestState.relayStatus === p.relayStatus)
+      latestState.revision < p.revision
     )
       return;
+    if (latestState.revision === p.revision && latestState.relayStatus === p.relayStatus) {
+      p.taskProgress = latestState.taskProgress;
+      WorkUI.update($("main .projectProof"),p.taskProgress);
+      const stalled = $("main .proofDisconnected");
+      if (stalled) {
+        stalled.classList.remove("proofDisconnected");
+        stalled.querySelector(".proofStatus button")?.remove();
+        stalled.querySelector(".proofStatus").firstChild.textContent = notice();
+      }
+      if (p.stage === "production" && latestState.stage === p.stage) {
+        const wasShowing = showPackaging();
+        p.productionProgress = latestState.productionProgress;
+        if (wasShowing !== showPackaging()) draw();
+        else updatePackaging(p.productionProgress);
+      }
+      return;
+    }
     p = latestState;
     images = p.revision;
     if (beforeTab === 0 && before.ideaSubmission) {
       if ($("dialog").open) $("dialog").close();
       draw();
-      if (!p.ideaSubmission) toast(pending().length ? "创意意见已恢复编辑。" : "两套提案已更新，请确认创意。");
+      if (!p.ideaSubmission) toast(pending().length ? "创意意见已恢复编辑。" : "提案修订 100% · 请确认创意。");
       return;
     }
     if (beforeTab === 1 && before.boardSubmission) {
       if ($("dialog").open) $("dialog").close();
       idx = Math.max(0,p.scenes.findIndex(s => s.id === before.scenes[idx]?.id));
       draw();
-      if (!p.boardSubmission) toast(pending().length ? "本轮意见已恢复编辑。" : "分镜已更新，请检查后确认。");
+      if (!p.boardSubmission) toast(pending().length ? "本轮意见已恢复编辑。" : "分镜修订 100% · 请检查后确认。");
       return;
     }
     if (beforeTab === 2) {
@@ -1036,21 +1533,45 @@ setInterval(async () => {
         box = null;
         marking = false;
         draw();
-        toast("新版已就绪，已保留审阅位置。");
+        toast("审阅版修订 100% · 已保留审阅位置。");
       } else {
         header();
         inspector();
       }
       return;
     }
+    if (before.stage === "production" && p.stage === "review" && p.active)
+      toast("特效包装 100% · 审阅版已就绪");
+    if (before.stage === "analysis" && p.stage === "ideas") toast("创意提案 100% · 请选择方案");
+    if (before.stage === "directed" && p.stage === "board") toast("分镜设计 100% · 请确认分镜");
     tab = latest();
     idx = 0;
-    choice = p.selected ?? 0;
+    choice = p.selected ?? p.stageReturn?.choice ?? 0;
     filter = 0;
     draw();
-  } catch {
-    /* transient server restart */
+  } catch (error) {
+    if (latestState) {
+      console.error(error);
+      toast("项目状态已收到，页面显示异常，请刷新。");
+      return;
+    }
+    const panel = $("main .projectProof .proofPanel");
+    if (panel && before === p && beforeTab === tab) {
+      panel.classList.add("proofDisconnected");
+      const status = panel.querySelector(".proofStatus");
+      status.firstChild.textContent = "暂时无法同步进度，每 4 秒自动重试。";
+      if (!status.querySelector("button")) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "立即重试";
+        retry.onclick = followProject;
+        status.lastChild.before(retry);
+      }
+    }
   } finally {
     following = false;
   }
-}, 4000);
+}
+setInterval(followProject,4000);
+window.addEventListener("online",followProject);
+document.addEventListener("visibilitychange",followProject);

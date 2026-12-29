@@ -1,20 +1,26 @@
-# SIXULTRA Director · 六叔视频导演
+# SixUltra Director · 六叔视频导演
 
-在 Codex 对话中启动本机视频工作台。可从口播原片开始初剪，也可直接上传剪好的视频和字幕做包装。
+[下载 v0.3.0](https://github.com/leo524/sixultra-director/releases/tag/v0.3.0) · [更新日志](CHANGELOG.md) · [Mac 预览版构建说明](https://github.com/leo524/sixultra-director/blob/v0.3.0/macos/README.md)
+
+在 Codex 对话中启动本机工作台，或自行构建 Mac 预览版并连接本机助手。可以从口播原片开始粗剪，也可以直接上传剪好的视频或旁白录音做包装。
+
+特效包装支持单独上传一条音频并选择画幅，也可将配音与视频一起上传。配音从第 0 秒开始，默认替换原声，可选择保留 20% 视频原声。支持 MP3、M4A、WAV、AAC、FLAC、OGG，最大 1 GB。未上传 SRT 时在本机识别旁白。
 
 | 入口 | 功能 |
 | --- | --- |
-| 视频初剪 | 确认后送回原对话，核对重录、停顿和字幕，生成可编辑剪映草稿与 ZIP |
+| 视频粗剪 | 按顺序合并多段视频，补充剪辑要求，确认后交给助手复核，生成可编辑剪映草稿与 ZIP。完成后可直接进入包装 |
 | 创意提案 | 上传建议和素材文件夹，查看两套各六张静态图 |
-| 分镜设计 | 逐镜确认、批注、锁定和预演。可开启「生成字幕」，默认关闭，独立 SRT 始终保留 |
+| 分镜设计 | 逐镜确认、批注、锁定和预演。可设置背景音乐、音效节奏及字幕。画面字幕默认关闭，独立 SRT 始终保留 |
 | 成片审阅 | 统一提交修改、切换版本、下载 MP4、保存灵感模板 |
-| 生成封面 | 选择「人物占比大」或「素材占比大」，支持 3:4、9:16 和 4:3 |
+| 生成封面 | 支持 3:4、9:16 和 4:3，可选人物或素材为主，填写创意想法，分别上传多张植入素材和参考图片，用 @ 指定用途 |
+
+提案建议、创意修改、分镜及审片的全片和逐镜意见可多选文件、拖入多个文件夹或粘贴素材。输入 `@` 按文件名或路径查找，选单份文件或整个文件夹，按上下键选择、回车插入。自定义说明也可引用灵感库。意见附件随「保存」关联到当前方案或镜头，最后统一提交。分镜的「补充素材」可单独添加图片或视频。
 
 做产品宣传片时选「产品展示」。两案以不同动作呈现产品差异，确认后按真实演示设计取景、声音与停留。导演自审会提示节奏过平、结果过短和音效错位。详见[产品宣传片](references/product.md)，无需另装 huashu-motion。
 
-## 安装
+## 安装 Codex Skill
 
-在有此私有仓库访问权的设备上，从 [最新发布](https://github.com/leo524/sixultra-director/releases/latest) 下载 `sixultra-director.zip`，解压到 `~/.codex/skills/`。`.skill` 与 ZIP 内容相同，任选一份。更新前保留旧目录备份，项目文件始终放在技能目录之外。
+从 [最新发布](https://github.com/leo524/sixultra-director/releases/latest) 下载 `sixultra-director.zip`，解压到 `~/.codex/skills/`。`.skill` 与 ZIP 内容相同，任选一份。更新前保留旧目录备份，项目文件始终放在技能目录之外。
 
 也可以首次使用 GitHub CLI 克隆，之后在该目录运行 `git pull --ff-only` 更新。
 
@@ -35,7 +41,7 @@ npm install --prefix .director-browser --no-save playwright
 export NODE_PATH="$PWD/.director-browser/node_modules${NODE_PATH:+:$NODE_PATH}"
 ```
 
-初剪和无 SRT 转录需预先下载多语言语音模型。仅给已有字幕的视频做包装时可跳过。
+粗剪和无 SRT 转录需预先下载多语言语音模型。仅给已有字幕的视频做包装时可跳过。
 
 ```sh
 .venv-director/bin/python -c 'from faster_whisper import download_model; download_model("small")'
@@ -59,6 +65,8 @@ export NODE_PATH="$PWD/.director-browser/node_modules${NODE_PATH:+:$NODE_PATH}"
 
 ```sh
 python -m unittest discover -s tests
-git archive --format=zip --prefix=sixultra-director/ -o sixultra-director.skill HEAD SKILL.md README.md requirements.txt assets/review-ui references scripts
+node --test tests/*.test.cjs
+git archive --format=zip --prefix=sixultra-director/ -o sixultra-director.skill HEAD SKILL.md README.md CHANGELOG.md requirements.txt assets/review-ui references scripts
 cp sixultra-director.skill sixultra-director.zip
+shasum -a 256 sixultra-director.skill sixultra-director.zip > SHA256SUMS
 ```

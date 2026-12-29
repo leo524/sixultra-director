@@ -1,5 +1,6 @@
 """Loopback only, with explicit project asset paths, revision checks and byte ranges."""
 
+import fcntl
 import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -98,10 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             item = re.fullmatch(
                 r"/library/(" + inspiration.ID + r")/([0-7]\.jpg|preview\.mp4)", route
             )
-            staged = re.fullmatch(r"/staged/(" + studio.TOKEN + r")", route)
-            reference = re.fullmatch(r"/staged-reference/(" + studio.TOKEN + r")(/thumb)?", route)
+            staged = re.fullmatch(r"/staged/(" + studio.TOKEN + r")(?:/(" + studio.TOKEN + r"))?", route)
+            reference = re.fullmatch(r"/staged-reference/(" + studio.TOKEN + r")(/thumb|/voice)?", route)
             cut = re.fullmatch(
-                r"/rough/(" + rough_studio.ID + r")/(status|draft\.zip)", route
+                r"/rough/(" + rough_studio.ID + r")/(status|draft\.zip|visual|media|samples)", route
             )
             download = None
             fallback = "draft.zip"
@@ -115,24 +116,44 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     require(not pending.is_symlink(), "无效原片")
                     return self.reply(read(pending / "pending.json"))
-                state = rough_studio.status(job)
-                if cut[2] == "status":
+                if cut[2] in ("visual", "media", "samples"):
+                    import rough_view
+
+                    state = rough_studio.status(job, details=False)
+                    path = rough_view.source(job, state)
+                    if cut[2] == "visual":
+                        return self.reply(rough_view.snapshot(job, state))
+                    if cut[2] == "samples":
+                        path = rough_view.samples(job, state, self.headers.get("Range"))
+                elif cut[2] == "status":
+                    state = rough_studio.status(job)
+                    if state["stage"] == "ready":
+                        state["packageUrl"] = studio.cut_project(self.server, state)
                     return self.reply(state)
-                path = job / "draft.zip"
-                require(
-                    state["stage"] == "ready" and not path.is_symlink(), "草稿尚未就绪"
-                )
-                download = quote(state["filename"], safe="")
+                else:
+                    state = rough_studio.status(job)
+                    path = job / "draft.zip"
+                    require(
+                        state["stage"] == "ready" and not path.is_symlink(), "草稿尚未就绪"
+                    )
+                    download = quote(state["filename"], safe="")
             elif item:
                 path = (self.server.library / item[1] / item[2]).resolve()
                 require(path.is_relative_to(self.server.library), "无效路径")
             elif reference:
-                _, path = studio.reference(self.server.staging, reference[1])
-                if reference[2]:
+                item, path = studio.reference(self.server.staging, reference[1])
+                if reference[2] == "/voice":
+                    require(item.get("narration"), "无效录音")
+                    path = path.with_name("voice.m4a")
+                elif reference[2]:
                     path = path.with_name("thumb.jpg")
                     require(not path.is_symlink(), "无效预览")
             elif staged:
-                path = next((self.server.staging / staged[1]).glob("clip.*")).resolve()
+                base = self.server.staging / staged[1]
+                if staged[2]:
+                    require(not base.is_symlink(), "无效原片")
+                    base = base / staged[2]
+                path = studio.video_sequence.clip(base).resolve()
                 require(path.is_relative_to(self.server.staging), "无效视频")
             elif route in ("/new", "/library") or route == "/" and folder is None:
                 path = UI / "studio.html"
@@ -140,8 +161,12 @@ class Handler(BaseHTTPRequestHandler):
                 "/",
                 "/style.css",
                 "/handoff.js",
+                "/resources.js",
+                "/resources.css",
                 "/app.js",
                 "/studio.js",
+                "/rough-view.js",
+                "/rough-view.css",
                 "/studio.css",
                 "/wordmark.svg",
                 "/symbol.svg",
@@ -160,10 +185,15 @@ class Handler(BaseHTTPRequestHandler):
 
                         return self.reply(preview.ready(parse_qs(query)["key"][0]))
                     output = re.fullmatch(r"/covers/([a-f0-9]{32})/(cover\.(?:png|jpg|webp)|background\.png)", route)
+                    cover_asset = re.fullmatch(r"/covers/([a-f0-9]{32})/[a-f0-9]{32}(?:-thumb)?\.(?:png|jpeg|jpg|gif|webp)", route)
+                    if cover_asset:
+                        brief = cover.job(cover_asset[1])["brief"]
+                        require(any(route[1:] in (a["file"], a["thumb"])
+                                    for g in cover.GROUPS for a in brief.get(g, [])), "封面素材不可用")
                     require(
-                        output or
+                        output or cover_asset or
                         re.fullmatch(
-                            r"/(?:(?:input|ideas|boards|reviews|delivery|uploads)/[^/]+\.(?:jpg|jpeg|webp|png|mp4|mov|m4v|mkv|webm|srt)|input/proposal-\d{2,3}\.(?:gif|mp3|wav|m4a|aac|flac|ogg)|cache/trial-[a-f0-9]{20}\.mp4)",
+                            r"/(?:input/source\.m4a|(?:input|ideas|boards|reviews|delivery|uploads)/[^/]+\.(?:jpg|jpeg|webp|png|mp4|mov|m4v|mkv|webm|srt)|(?:input/proposal-\d{2,3}|uploads/[a-f0-9]{32})\.(?:gif|mp3|wav|m4a|aac|flac|ogg)|cache/trial-[a-f0-9]{20}\.mp4)",
                             route,
                             re.I,
                         ),
@@ -247,10 +277,13 @@ class Handler(BaseHTTPRequestHandler):
             if route in (
                 "/create",
                 "/stage-video",
+                "/stage-audio",
                 "/stage-reference",
                 "/staged-references",
                 "/rough-upload",
+                "/rough-sequence",
                 "/rough-confirm",
+                "/rough-package",
                 "/rough-jianying",
                 "/collect",
                 "/template-draft",
@@ -293,6 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             dispatch = retry or action["op"] in relay.ACTIONS
             if dispatch:
                 require(action.get("notify") is True, "请刷新工作台后点击发送按钮")
+            if dispatch or action["op"] in ("rollback", "undoRollback"):
                 require(
                     self.headers.get("Origin")
                     == f"http://127.0.0.1:{self.server.server_port}",
@@ -302,6 +336,15 @@ class Handler(BaseHTTPRequestHandler):
                 p = read()
                 require(rev == p["revision"] and relay.task(p) == action.get("task")
                         and type(action.get("attempt")) is int, "当前任务已更新")
+            elif action["op"] in ("rollback", "undoRollback"):
+                # Serialize with retryRelay, which can change the receipt without
+                # changing the project revision.
+                with (root() / ".request.lock").open("a") as guard:
+                    fcntl.flock(guard, fcntl.LOCK_EX)
+                    with edit(rev) as p:
+                        event(p, action)
+            elif action["op"] in ("note", "attach"):
+                p = studio.feedback(rev, action, self.server.staging)
             else:
                 with edit(rev) as p:
                     event(p, action)
@@ -361,13 +404,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(relay.public(p, self.server.dest))
 
 
-def serve(port, projects=None):
+def serve(port, projects=None, *, desktop=None, handler=Handler):
     default = None
     if projects is None:
         read()
         default = Path.cwd()
         projects = default.parent
-    with StudioServer(("127.0.0.1", port), Handler) as server:
+    with StudioServer(("127.0.0.1", port), handler) as server:
         server.default = default
         server.projects = projects
         server.staging = projects / ".sixultra-uploads"
@@ -385,6 +428,10 @@ def serve(port, projects=None):
                 and time.time() - tmp.stat().st_mtime > 7 * 86400
             ):
                 shutil.rmtree(tmp, ignore_errors=True)
-        server.dest = relay.target()
+        if desktop is not None:
+            server.dest = server.desktop = desktop
+            relay.status.desktop_lookup = desktop.lookup
+        else:
+            server.dest = relay.target()
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

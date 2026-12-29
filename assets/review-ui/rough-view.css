@@ -1,0 +1,22 @@
+.roughView {
+  position: relative;
+  margin-top: 20px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #15161b;
+  pointer-events: none;
+  user-select: none;
+}
+.roughView canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.roughView[hidden] {
+  display: none;
+}
+.roughViewNote {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 9px;
+}

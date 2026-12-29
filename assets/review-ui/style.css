@@ -125,10 +125,10 @@ input::placeholder, textarea::placeholder {
   color: var(--on-accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  button, a, .shot, #subtitleSwitch::before {
+  button, a, .shot, .subtitleSetting [role="switch"]::before {
     transition: background-color var(--ease), border-color var(--ease), color var(--ease);
   }
-  #subtitleSwitch::after { transition: left var(--ease); }
+  .subtitleSetting [role="switch"]::after { transition: left var(--ease); }
 }
 button.outline {
   border-color: var(--border);
@@ -465,18 +465,18 @@ img {
 }
 .subtitleSetting > div { display:flex; align-items:baseline; gap:3px 12px; flex-wrap:wrap; }
 .subtitleSetting small { font-size:13px; color:var(--muted); }
-#subtitleSwitch {
+.subtitleSetting [role="switch"] {
   padding:0; position:relative; width:46px; height:32px; flex:none; border:0;
 }
-#subtitleSwitch::before, #subtitleSwitch::after {
+.subtitleSetting [role="switch"]::before, .subtitleSetting [role="switch"]::after {
   content:""; position:absolute; border-radius:20px;
 }
-#subtitleSwitch::before { inset:4px 2px; background:var(--border-strong); }
-#subtitleSwitch::after { left:5px; width:18px; height:18px; background:var(--on-accent); }
-#subtitleSwitch[aria-checked="true"]::before { background:var(--accent); }
-#subtitleSwitch[aria-checked="true"]::after { left:23px; background:var(--on-accent); }
-#subtitleSwitch:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-#subtitleSwitch:disabled { opacity:.65; }
+.subtitleSetting [role="switch"]::before { inset:4px 2px; background:var(--border-strong); }
+.subtitleSetting [role="switch"]::after { left:5px; width:18px; height:18px; background:var(--on-accent); }
+.subtitleSetting [role="switch"][aria-checked="true"]::before { background:var(--accent); }
+.subtitleSetting [role="switch"][aria-checked="true"]::after { left:23px; background:var(--on-accent); }
+.subtitleSetting [role="switch"]:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.subtitleSetting [role="switch"]:disabled { opacity:.65; }
 .shot {
   display: grid;
   grid-template-columns: 34px minmax(140px, 35%) minmax(0, 1fr) 24px;
@@ -1173,4 +1173,320 @@ dialog::backdrop {
 @media (max-width: 780px) {
   #action { width:100%;justify-content:center;flex-wrap:wrap }
   #action button { font-size:13px;padding:7px }
+}
+
+/* Leave the confirmed shot list intact below the passive production monitor. */
+.packView {
+  width: min(94%, 1080px, max(540px, (100svh - var(--header-height, 68px) - 132px) * 1.753));
+  margin: 24px auto 32px;
+  display: grid;
+  gap: 12px;
+  pointer-events: none;
+  user-select: none;
+}
+.packView canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  background: var(--monitor);
+}
+.packView [role="status"] {
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+
+.noteList, .shotAssets { display: contents; }
+.subtitleSetting .sfxOptions {
+  gap: 2px;
+  flex: none;
+  flex-wrap: nowrap;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--gray-100);
+}
+.sfxOptions button { font-size: 14px; padding: 5px 12px; border-radius: 6px; }
+.sfxOptions button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent-text);
+  font-weight: 650;
+  box-shadow: 0 1px 3px var(--shadow-color);
+}
+.sfxOptions button:disabled { cursor: default; }
+.sfxOptions button:disabled[aria-pressed="true"] { opacity: 1; }
+
+/* Keep suggestion entry independent of the length of the material under review. */
+.ideaDock {
+  --dock-top: calc(var(--header-height, var(--header-size)) + 24px);
+  top: var(--dock-top);
+  margin: 24px auto;
+  width: min(94%, 520px);
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  box-shadow: 0 6px 24px var(--shadow-color);
+}
+.feedbackTargets {
+  display: flex;
+  padding: 3px;
+  background: var(--control);
+  border-radius: 9px;
+}
+.feedbackTargets button {
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.feedbackTargets button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--selected);
+  font-weight: 650;
+}
+.feedbackName { font-weight: 600; overflow-wrap: anywhere; }
+.ideaDock small { font-size: 13px; }
+.ideaDock .feedback textarea { height: clamp(90px, 14vh, 148px); max-height: 30vh; }
+.ideaDock .noteList, .wholeHistory {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 9px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ideaDock .noteList { flex: 0 1 auto; min-height: 64px; }
+.wholeHistory { max-height: 30dvh; }
+.wholeHistory:empty, .ideaDock .noteList:empty { display: none; }
+.inspectorBody { display: contents; }
+@media (min-width: 781px) {
+  .ideaDesk {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: clamp(18px, 2.6vw, 44px);
+    padding-inline: clamp(14px, 2.5vw, 48px);
+  }
+  .ideaDesk .ideas[data-size] { --gutter: 0px; min-width: 0; margin: 0; }
+  .ideaDock {
+    flex: 0 0 clamp(318px, 26vw, 388px);
+    min-width: 0;
+    margin-inline: 0;
+    max-height: calc(100dvh - var(--dock-top) - 20px);
+  }
+  .board aside { height: calc(100dvh - var(--header-height, var(--header-size))); }
+  .inspectorBody {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 80px;
+    overflow: auto;
+    gap: inherit;
+  }
+  .inspectorBody > * { flex: none; }
+  .review aside .inspectorBody { min-height: 44px; }
+  aside .feedback .resource-draft { max-height: min(100px, 12dvh); }
+  .review aside .feedback .resource-draft { max-height: 56px; }
+  .board aside .feedback textarea { max-height: 22dvh; }
+  .review aside .feedback textarea { max-height: 100px; }
+}
+@media (min-width: 781px) and (max-width: 940px) {
+  .ideaDesk .intro { flex-wrap: wrap; gap: 8px; }
+  .ideaDesk .column { padding: 9px; gap: 6px; }
+  .ideaDesk .ideaSizes button { padding-inline: 10px; }
+}
+
+/* Single-artboard proofing. Movement illustrates the current inputs only.
+   The real operation owns the status and lifetime of the panel. */
+.taskMeter {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:6px 12px;
+  width:100%; margin-top:6px; line-height:1.45; font-size:13px; text-align:left;
+  color:var(--muted); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.taskMeter strong {color:var(--accent);font-weight:650;white-space:nowrap}
+.taskMeter::after {
+  content:"";grid-column:1/-1; height:5px; border-radius:6px;
+  background:linear-gradient(90deg,var(--accent) var(--amount),var(--gray-100) var(--amount));
+}
+.proofStatus .taskMeter {margin-top:10px}
+.proofStatus .taskMeter strong {font-size:16px}
+.proofDisconnected .taskMeter strong {color:var(--muted)}
+.proofPanel {
+  margin:18px auto; max-width:1050px; border-radius:var(--panel-radius);
+  background:var(--surface); border:1px solid var(--line); overflow:hidden;
+  text-align:left; container-type:inline-size;
+}
+.proofTitle {display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between; align-items:center; padding:16px 22px}
+.proofTitle b {font-size:17px}
+.proofTitle small {color:var(--muted);font-size:13px}
+.proofStatus {padding:15px 22px 19px; color:var(--muted); font-size:14px; line-height:1.6}
+.proofStage {
+  display:grid;place-items:center;overflow:hidden;isolation:isolate;pointer-events:none;
+  height:min(49cqw,46vh,460px);border-block:1px solid #ebecef;
+  background:radial-gradient(#cdd2db85 .85px,transparent 1px) center/17px 17px,#fafbfd;
+}
+.proofStage.wide {height:min(31cqw,36vh,330px)}
+.proofField {
+  position:relative;width:min(29cqw,27vh,272px);aspect-ratio:3/4;
+  --step:109%; --turn:-6deg; --small:.62;
+}
+.wide .proofField {width:min(37cqw,43vh,390px);aspect-ratio:16/9;--step:90%;--small:.56}
+.proofRuler,.proofCard,.proofTarget {position:absolute;inset:0}
+.proofRuler {inset:-4%;border:1px dashed #b7bdc8}
+.proofRuler::before,.proofRuler::after {content:"";position:absolute}
+.proofRuler::before {inset:-9px 0 auto;height:5px;background:repeating-linear-gradient(90deg,#c4c8d0 0 1px,transparent 1px 9px)}
+.proofRuler::after {inset:0 auto 0 -9px;width:5px;background:repeating-linear-gradient(#c4c8d0 0 1px,transparent 1px 9px)}
+.proofCard {
+  border-radius:min(1.2cqw,11px);overflow:hidden;display:grid;place-items:center;
+  background:white;box-shadow:0 5px 18px #1e223221,0 1px 3px #17182910;
+  opacity:0; animation:proofFlight var(--cycle) var(--delay) infinite both;
+}
+.proofCard img {width:100%;height:100%;object-fit:contain;position:absolute;inset:0;background:var(--control)}
+.proofText {padding:10%;font-size:clamp(10px,1.8cqw,21px);font-weight:600;overflow-wrap:anywhere;max-height:100%}
+.proofVeil {
+  position:absolute;inset:0;background:repeating-linear-gradient(#f1f3f7aa 0,#fff8 2px,#fffb 4px);
+  border-top:2px solid #ff63ab;box-shadow:0 -1px 12px #ff418ab0;
+  animation:proofWipe var(--cycle) var(--delay) infinite both;
+}
+.proofTarget {border:1px solid var(--rose-600);z-index:9;animation:proofCheck 2.65s -1.59s infinite}
+.proofTarget i {width:7px;height:7px;background:white;border:1px solid var(--rose-600);position:absolute}
+.proofTarget i:nth-child(1){left:-4px;top:-4px}
+.proofTarget i:nth-child(2){right:-4px;top:-4px}
+.proofTarget i:nth-child(3){right:-4px;bottom:-4px}
+.proofTarget i:nth-child(4){left:-4px;bottom:-4px}
+.proofTarget span {position:absolute;left:100%;top:100%;margin:4% 0 0 5%;background:var(--accent);color:#fff;padding:.25em .7em;font-size:clamp(9px,1.5cqw,13px);border-radius:0 6px 6px 6px;white-space:nowrap}
+.proofTarget span::before {content:"";position:absolute;top:-.75em;left:-.65em;background:var(--accent);width:1.15em;height:1.25em;clip-path:polygon(0 0,100% 53%,48% 62%,21% 100%)}
+.proofDisconnected .proofStage * { animation-play-state:paused; }
+.proofDisconnected .proofStatus { color:var(--warning); }
+@keyframes taskSave {from{background-position:100% 100%}to{background-position:-100% 100%}}
+.taskSaving {background-image:linear-gradient(90deg,transparent 25%,#ff82bc 50%,transparent 75%)!important;background-size:200% 3px!important;background-repeat:no-repeat!important;animation:taskSave 1.2s linear infinite}
+/* Six equally spaced cards. Each one crosses the ruler for one beat. */
+@keyframes proofFlight {
+  0%,10% {opacity:0;transform:translate(-240%,20%) rotate(-16deg) scale(.42);z-index:0}
+  18% {opacity:1;transform:translate(calc(-1 * var(--step) - 6%),3%) rotate(-11deg) scale(var(--small));z-index:1}
+  31% {opacity:1;transform:translate(calc(-1 * var(--step)),0) rotate(var(--turn)) scale(var(--small));z-index:4}
+  37%,47.6% {opacity:1;transform:translate(0,0) rotate(0) scale(1);z-index:6}
+  53% {opacity:1;transform:translate(var(--step),0) rotate(5deg) scale(var(--small));z-index:4}
+  67% {opacity:1;transform:translate(calc(var(--step) + 6%),2%) rotate(9deg) scale(var(--small));z-index:1}
+  75%,100% {opacity:0;transform:translate(230%,-12%) rotate(16deg) scale(.44);z-index:0}
+}
+@keyframes proofWipe {0%,36% {transform:translateY(0)} 46.5%,100% {transform:translateY(105%)}}
+@keyframes proofCheck {0%,20%,87%,100% {opacity:0} 28%,78% {opacity:1}}
+.proofMini .proofPanel {margin:0;width:100%}
+.proofMini .proofTitle,.proofMini .proofStatus {padding:10px 12px;font-size:13px}
+.proofMini .proofTitle b {font-size:14px}
+.proofMini .proofStage {max-height:240px}
+.proofMini .proofField {max-width:136px}
+.proofMini .wide .proofField {max-width:260px}
+@media (prefers-reduced-motion: reduce) {
+  .proofCard,.proofTarget,.proofVeil,.taskSaving {animation:none!important}
+  .proofCard:nth-child(2){opacity:1}
+  .proofVeil,.proofTarget span {display:none}
+
+}
+
+/* Same proofing desk, distinct movements. Only the artwork loops. */
+.proofStatus button {padding:3px 10px;margin-left:6px;font-size:inherit}
+.proofPair,.proofTrack,.proofDesk {position:relative;display:flex;align-items:center;justify-content:center}
+.printArt,.trackFrame,.editFrame {
+  display:grid;place-items:center;position:relative;overflow:hidden;background:#fff;
+}
+.proofStage :is(.printArt,.trackFrame,.editFrame) img {
+  position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border:0;border-radius:0;
+}
+.proofStage .proofText {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.proofPair {width:100%;height:100%;gap:5%;--beat:4.8s}
+.proofPrint {
+  position:relative;aspect-ratio:var(--art-ratio);height:70%;max-width:40%;background:white;
+  border-radius:2.6% / 2%;box-shadow:0 12px 25px -10px #191f3638,0 2px 5px #191f3618;
+  animation:splitPrint var(--beat) infinite both;
+}
+.printA {--entry:57%;--lean:-4deg;--exit:-135%;background:#19191d}
+.printB {--entry:-57%;--lean:4deg;--exit:135%;background:#fff2dc}
+.printWindow {position:absolute;inset:0;overflow:hidden;border-radius:inherit}
+.printStack,.editRail {height:100%;width:100%;animation:proofSwap calc(var(--beat) * var(--count)) steps(var(--count),end) infinite}
+.printArt,.editSheet {width:100%;height:100%}
+.printA .printArt {animation:printTone var(--beat) infinite}
+.printB .printArt {animation:printInset var(--beat) infinite}
+.printLetter,.printRule {position:absolute;animation:printMark var(--beat) infinite both}
+.printLetter {top:-6%;left:-8%;font:800 clamp(14px,2.9cqw,31px)/1 Arial,sans-serif;color:white;background:var(--accent);padding:.12em .2em}
+.printB .printLetter {font-family:Georgia,serif;font-style:italic;color:#201c18;background:#fff2dc;border-radius:50%;box-shadow:0 1px 5px #2c241622}
+.printRule {width:54%;height:3%;left:8%;bottom:12%;background:white;box-shadow:0 min(1.5cqw,1.8vh) var(--accent)}
+.printB .printRule {width:34%;left:33%;bottom:6%;height:1.5%;background:#201c18;box-shadow:none}
+@keyframes proofSwap {to {transform:translateY(calc(-100% * var(--count)))}}
+@keyframes splitPrint {
+  0% {opacity:0;transform:translate(var(--entry),90%) scale(.67) rotate(-9deg)}
+  14%,23% {opacity:1;transform:translate(var(--entry),0) scale(.95)}
+  40%,78% {opacity:1;transform:rotate(var(--lean))}
+  85% {opacity:1;transform:rotate(0)}
+  98%,100% {opacity:0;transform:translate(var(--exit),-30%) scale(.8) rotate(var(--lean))}
+}
+@keyframes printTone {0%,23% {filter:none} 43%,100% {filter:grayscale(1) contrast(1.15)}}
+@keyframes printInset {0%,23% {transform:none} 43%,100% {transform:translateY(-2%) scale(.82);filter:sepia(.35)}}
+@keyframes printMark {0%,35% {opacity:0;transform:translateY(75%)} 48%,100% {opacity:1;transform:none}}
+
+.proofTrack {width:89%;gap:1.3%;height:100%;--beat:6.4s}
+.proofTrack::before {
+  content:"";position:absolute;inset:84% 0 auto;height:6px;border-top:1px solid #b7bdc6;
+  background:repeating-linear-gradient(90deg,#b7bdc6 0 1px,transparent 1px 1.5%);
+}
+.trackCell {flex:1;min-width:0;position:relative;animation:trackLand var(--beat) calc(.21s * var(--order)) both infinite}
+.trackFrame {
+  aspect-ratio:var(--art-ratio);max-height:min(25vh,245px);border-radius:1cqw;
+  box-shadow:0 5px 16px #20233617,0 0 0 3px white;
+}
+.trackLabel {position:absolute;bottom:5%;left:6%;font:600 clamp(8px,1.15cqw,13px)/1.4 ui-monospace,monospace;background:#16181edd;color:white;border-radius:4px;padding:0 .4em}
+.trackHead {position:absolute;left:0;top:12%;height:76%;width:2px;background:var(--accent);animation:trackRead var(--beat) infinite}
+.trackHead::before {content:"";position:absolute;left:-5px;width:12px;height:12px;background:inherit;clip-path:polygon(0 0,100% 0,100% 58%,50% 100%,0 58%)}
+@keyframes trackLand {
+  0% {opacity:0;transform:translate(160%,-140%) rotate(15deg) scale(.75)}
+  12%,72% {opacity:1;transform:none}
+  84%,100% {opacity:0;transform:translate(-110%,135%) rotate(-12deg) scale(.72)}
+}
+@keyframes trackRead {0%,15% {opacity:0;left:0} 23% {opacity:1;left:0} 74% {left:100%;opacity:1} 80%,100% {left:100%;opacity:0}}
+
+.proofDesk {width:100%;height:100%;overflow:hidden;--beat:4.6s}
+.editSheet {display:flex;justify-content:center;align-items:center;gap:3%;animation:editPlace var(--beat) infinite both}
+.editFrame {height:74%;aspect-ratio:var(--art-ratio);max-width:55%;box-shadow:0 6px 20px #24263a24;border-radius:1cqw}
+.editRegion {
+  position:absolute;inset:5%;border:2px solid #ff458e;box-shadow:0 0 0 100vmax #0d101b45;
+  animation:editFocus var(--beat) infinite;transform-origin:top left;
+}
+.editRegion::after {content:"";position:absolute;width:7px;height:7px;right:-4px;bottom:-4px;background:white;border:1px solid var(--accent)}
+.editNote {
+  position:relative;width:31%;box-sizing:border-box;background:white;border-radius:1.5cqw;
+  padding:2cqw;box-shadow:0 5px 18px #20182f11;border-left:3px solid var(--accent);
+  font-size:clamp(11px,1.8cqw,19px);line-height:1.45;animation:editComment var(--beat) infinite both;
+}
+.editNote b {color:var(--accent);font-size:.85em;display:block;margin-bottom:.4em}
+.editNote span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+@keyframes editPlace {
+  0% {opacity:0;transform:translate(25%,6%) scale(.88)}
+  14%,84% {opacity:1;transform:none}
+  99%,100% {opacity:0;transform:translate(-30%,-6%) scale(.92)}
+}
+@keyframes editFocus {0%,16%,86%,100% {opacity:0;transform:scale(.6)} 31%,78% {opacity:1;transform:none}}
+@keyframes editComment {0%,28% {opacity:0;transform:translateX(35%)} 42%,86% {opacity:1;transform:none} 99%,100% {opacity:0;transform:translateX(-30%)}}
+.proofCover .proofField {aspect-ratio:var(--art-ratio);width:min(40cqw,calc(37cqw * var(--art-ratio)),calc(32vh * var(--art-ratio)),320px)}
+.proofCover.wide .proofField {width:min(32cqw,36vh,320px)}
+.proofCover .proofCard {container-type:inline-size}
+.proofCover .proofCard img {object-fit:cover}
+.proofInk {
+  position:absolute;inset:auto 0 0;padding:12% 7% 8%;color:white;
+  background:linear-gradient(transparent,#121216e6);animation:inkIn var(--cycle) var(--delay) infinite both;
+}
+.proofInk b,.proofInk span {display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.proofInk b {font-size:9cqw;line-height:1.12;-webkit-line-clamp:3}
+.proofInk span {font-size:5cqw;margin-top:3%;-webkit-line-clamp:1}
+@keyframes inkIn {0%,37% {opacity:0;transform:translateY(40%)} 43%,100% {opacity:1;transform:none}}
+@container (max-width:500px) {
+  .editNote {width:38%}
+  .editNote span {-webkit-line-clamp:2}
+  .trackLabel {font-size:7px}
+}
+.proofPanel.proofDisconnected .proofStage * {animation-play-state:paused}
+@media (prefers-reduced-motion:reduce) {
+  .proofStage * {animation:none!important}
+  .printA .printArt {filter:grayscale(1)}
+  .printB .printArt {transform:scale(.82)}
+  .trackHead {display:none}
 }

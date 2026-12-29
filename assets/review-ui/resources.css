@@ -1,0 +1,40 @@
+.resource-menu {
+  position:fixed; z-index:9999; overflow:auto; overscroll-behavior:contain;
+  padding:6px; border:1px solid var(--line); border-radius:12px;
+  background:var(--surface); box-shadow:0 8px 30px var(--shadow-color);
+  color:var(--muted); font:14px/1.5 var(--font-ui);
+}
+.resource-menu [role=option] {
+  cursor:pointer; display:grid; grid-template-columns:auto 1fr; column-gap:10px; padding:8px 10px;
+  color:var(--text); border-radius:7px; overflow-wrap:anywhere;
+}
+.resource-menu img {grid-row:1/3;align-self:center;width:44px;height:40px;border-radius:5px;object-fit:cover}
+.resource-menu [role=option]:not(:has(img)) {grid-template-columns:1fr}
+.resource-menu [role=option]:hover {background:var(--control)}
+.resource-menu [aria-selected=true] {color:var(--accent-text); background:var(--selected)}
+.resource-menu small {color:var(--muted);font-size:12px}
+.resource-menu b {font-weight:550}
+form.feedback {display:flex; flex-direction:column; align-items:stretch; gap:5px; min-width:0}
+form.feedback textarea {width:100%; flex:none; line-height:1.55; font-size:14px}
+.resource-tools {display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.resource-tools input[hidden] {display:none}
+.resource-tools button[type=button], #inspect .resource-tools button[type=button] {
+  font-size:13px; font-weight:500; min-width:0; padding:6px; color:var(--muted);
+  background:none; border:none; white-space:nowrap;
+}
+.resource-tools button[type=button]:hover, #inspect .resource-tools button[type=button]:hover,
+.resource-tools button[data-cite], #inspect .resource-tools button[data-cite] {
+  color:var(--accent-text);background:var(--selected)
+}
+.resource-tools button[type=submit] {margin-left:auto;padding:6px 10px;font-size:14px}
+.resource-direct {padding:6px; border-radius:8px; background:var(--control)}
+.resource-draft,.note-files {display:grid;gap:5px;max-height:146px;overflow:auto;min-width:0}
+.resource-draft:empty,.resource-status:empty {display:none}
+.resource-item {display:flex;gap:6px;align-items:center;min-width:0;background:var(--surface);border-radius:6px;padding:3px 6px}
+.resource-item a,.note-files a,.resource-link {min-width:0; overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--accent-text)}
+.resource-item a {flex:1}
+.resource-item button,#inspect .resource-item button {min-width:22px;padding:3px 4px; font-size:14px}
+.note-files {margin-top:6px}
+.resource-status {display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere;padding:3px}
+.resource-status.error {color:var(--danger)}
+[data-resource].dragging {outline:2px dashed var(--accent);background:var(--selected)}

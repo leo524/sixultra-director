@@ -98,6 +98,77 @@ class ProposalInputs(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.reference_tokens([f"{i:032x}" for i in range(201)])
 
+    def test_proposal_and_custom_share_resolved_mentions(self):
+        label = "@【图表.png】"
+        opts = dict(category="自定义", brief="开场用" + label, proposal={
+            "tokens": [self.asset.name], "mentions": {label: self.asset.name}
+        })
+        result = studio.proposal_inputs(opts, self.draft, self.dest)
+        self.assertEqual(result["mentions"], {label: result["assets"][0]["file"]})
+        self.assertNotIn(self.asset.name, json.dumps(result))
+
+    def setup_feedback(self, stage="board"):
+        (self.dest / "uploads").mkdir()
+        director.save(dict(stage=stage, revision=2, active=None, notes=[],
+                           ideas=[{}, {}], scenes=[dict(id="A", assets=[], locked=False)]),
+                      self.dest / "project.json")
+        return director.project_at(self.dest.resolve())
+
+    def test_folder_note_and_reuse_after_withdrawal(self):
+        name = "图表/图表.png"
+        director.save(dict(self.item, relativePath=name), self.asset / "asset.json")
+        with self.setup_feedback():
+            first = studio.feedback(2, dict(op="note", scope="global", text="参考 @【图表/】",
+                tokens=[self.asset.name], mentions={"@【图表/】": [self.asset.name]}), self.draft)
+            n = first["notes"][0]
+            rel = n["assets"][0]["file"]
+            self.assertEqual(n["mentions"], {"@【图表/】": [rel]})
+            shutil.rmtree(self.asset)
+            studio.feedback(3, dict(op="note", sid="A", text="开头用 @【图表.png】",
+                mentions={"@【图表.png】": rel}), self.draft)
+            with director.edit(4) as project:
+                director.event(project, dict(op="discard", id=n["id"]))
+            with director.edit(5) as project:
+                director.event(project, dict(op="submitBoard"))
+            project = director.read()
+            message = relay.prompt(project)
+            self.assertIn("mentions", message)
+            self.assertNotIn(name, message)
+            self.assertNotIn(rel, message)
+            self.assertEqual(director.pending(project)[0]["assets"], n["assets"])
+            self.assertEqual(director.file(rel).read_bytes(), b"original")
+
+    def test_bad_binding_expired_token_and_lock_rollback(self):
+        with self.setup_feedback():
+            for fields in [
+                dict(tokens=[self.asset.name], mentions={"@【图】": "project.json"}),
+                dict(tokens=[self.asset.name, "f" * 32]),
+                dict(tokens=[self.asset.name], mentions={"@【错】": self.asset.name}),
+            ]:
+                with self.subTest(fields=fields), self.assertRaises(ValueError):
+                    studio.feedback(2, dict(op="note", sid="A", text="@【图】", **fields), self.draft)
+            self.assertEqual(director.read()["revision"], 2)
+            with director.edit(2) as p:
+                director.event(p, dict(op="lock", sid="A"))
+            for op in ("attach", "note"):
+                with self.assertRaises(ValueError):
+                    studio.feedback(3, dict(op=op, sid="A", text="改", tokens=[self.asset.name]), self.draft)
+            self.assertFalse(list((self.dest / "uploads").iterdir()))
+            self.assertEqual(director.read()["notes"], [])
+
+    def test_idea_choice_and_stale_revision(self):
+        with self.setup_feedback("ideas"):
+            action = dict(op="note", choice=1, text="调整开场", tokens=[self.asset.name])
+            p = studio.feedback(2, action, self.draft)
+            self.assertEqual(p["notes"][0]["choice"], 1)
+            with self.assertRaises(ValueError):
+                studio.feedback(2, action, self.draft)
+            with director.edit(3) as p:
+                director.event(p, dict(op="submitIdeas"))
+            with self.assertRaises(ValueError):
+                studio.feedback(4, action, self.draft)
+            self.assertEqual(len(list((self.dest / "uploads").iterdir())), 1)
+
     def test_invalid_image_leaves_no_staged_file(self):
         handler = SimpleNamespace(
             server=SimpleNamespace(staging=self.draft), rfile=io.BytesIO(b"document")

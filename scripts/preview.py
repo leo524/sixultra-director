@@ -39,6 +39,8 @@ def select(p, body):
     return dict(
         revision=p["revision"],
         **({"burnSubtitles": True} if p.get("burnSubtitles") else {}),
+        **({"generateBgm": True} if p.get("generateBgm") else {}),
+        **({"sfxDensity": p["sfxDensity"]} if p.get("sfxDensity", "normal") != "normal" else {}),
         first=a,
         last=b,
         start=start,
@@ -62,9 +64,16 @@ def validate(p, key):
 
 
 def ready(key):
-    validate(read(), key)
+    p = read()
+    spec = validate(p, key)
     name = "cache/trial-" + key + ".mp4"
-    return dict(key=key, url=name if (root() / name).is_file() else None)
+    result = dict(key=key, url=name if (root() / name).is_file() else None)
+    receipt = root()/"cache"/(".trial-"+key+".json")
+    if not result["url"] and receipt.is_file() and not receipt.is_symlink():
+        import work_progress
+        result["status"] = relay.status(read(receipt))
+        result["progress"] = work_progress.trial_progress(p,spec,receipt.stat().st_mtime)
+    return result
 
 
 def request(body, dest):
@@ -99,7 +108,8 @@ def request(body, dest):
             "仅为选定范围准备逐镜动画与声音，保留锁定镜头及已有源码，"
             f"用 node render.mjs 项目路径 trial {key}，检查后停在分镜确认，不发布整片。"
         )
-        msg += relay.subtitle_instruction(p) + product.instruction(p, "trial")
+        msg += relay.narration_instruction(p)
+        msg += relay.subtitle_instruction(p) + relay.sound_instruction(p, "trial") + product.instruction(p, "trial")
         result.update(relay.explicit(dest, msg, cache, "trial-" + key))
     return result
 
