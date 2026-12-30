@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, quote
 
 import inspiration as library
 import narration
+import miniature
+import strategy
 import relay
 import rough_studio
 import video_sequence
@@ -63,7 +65,7 @@ def home(server):
         items.append(
             dict(
                 title=p["title"],
-                category=p["category"],
+                category=p.get("strategy") or p["category"],
                 stage=p["stage"],
                 url="/p/" + quote(d.name) + "/",
                 updated=j.stat().st_mtime,
@@ -74,6 +76,8 @@ def home(server):
         projects=items,
         rough=True,
         confirmCut=True,
+        packaging=miniature.STYLES,
+        strategies=strategy.CATEGORIES,
         roughChat=True,
         canInstall=bool(jianying.destination()),
         cases=library.catalog(server.library),
@@ -325,7 +329,7 @@ def feedback(rev, action, staging):
     return p
 
 
-def proposal_inputs(opts, staging, dest):
+def proposal_inputs(opts, staging, dest, project_videos=()):
     suggestion = opts.get("proposal", {})
     require(isinstance(suggestion, dict), "提案建议格式错误")
     text = suggestion.get("text", "")
@@ -338,9 +342,28 @@ def proposal_inputs(opts, staging, dest):
         # The project and staging area share a volume. A failed init keeps the draft intact.
         os.link(src, dest / rel)
         assets.append(snapshot(item, rel))
+    # Project clips have already passed the ordered-video checks in start().
+    # Resolve labels against that exact sequence, never client filenames or indices.
+    pool = dict(zip(tokens, assets))
+    for index, (key, source) in enumerate(project_videos, 1):
+        require(key not in pool, "项目视频与提案附件不能重复提交")
+        direct = len(project_videos) == 1 and not opts.get("voiceToken")
+        rel = "input/source" + source.suffix if direct else f"input/project-{index:03d}{source.suffix}"
+        pool[key] = dict(file=rel, kind="video", sourceIndex=index)
     proposal = dict(text=text.strip(), assets=assets)
-    brief = opts.get("brief", "") if opts.get("category") == "自定义" else ""
-    bind_mentions(proposal, suggestion, text + "\n" + brief, dict(zip(tokens, assets)))
+    brief = opts.get("brief", "") if opts.get("category") in ("智能导演", "自定义") else ""
+    used = bind_mentions(proposal, suggestion, text + "\n" + brief, pool)
+    for key, source in project_videos:
+        if key not in used:
+            continue
+        item = pool[key]
+        metadata = source.parent / "video.json"
+        name = read(metadata).get("filename") if metadata.is_file() else None
+        item.update(name=name or f"视频 {item['sourceIndex']}", size=source.stat().st_size)
+        # Keep only referenced originals after concatenation or dubbing.
+        if not item["file"].startswith("input/source."):
+            os.link(source, dest / item["file"])
+        assets.append(item)
     return proposal if text.strip() or assets else None
 
 
@@ -348,11 +371,13 @@ def recipes(opts, folder, proposal=None):
     typ = opts["category"]
     require(typ in SLOTS, "请选择内容类型")
     # Presets ignore any hidden custom fields. Proposal inputs are independent.
-    if typ != "自定义":
+    if typ not in ("智能导演", "自定义"):
         return None, []
     text = opts.get("brief", "").strip()
     ids = list(dict.fromkeys(opts.get("ids", [])))
-    require(text or proposal, "请填写创意说明或提供提案建议")
+    if typ == "智能导演" and not (text or ids):
+        return None, []
+    require(text or proposal or (typ == "智能导演" and ids), "请填写创意说明或提供提案建议")
     require(len(text) <= 6000 and len(ids) <= 12, "说明限 6000 字，最多引用 12 项")
     return dict(brief=text, ids=ids, references=[]), [
         library.lookup(folder, key) for key in ids
@@ -393,6 +418,8 @@ def package_cut(server, body):
             return dict(url=existing)
         dest = cut_destination(server, key)
         require(not dest.exists() and not dest.is_symlink(), "关联项目不匹配，已保留原项目")
+        packaging = miniature.choice(body)
+        direction = strategy.choice(body)
         source = video_sequence.clip(folder)
         analysis = folder / "analysis"
         require(not analysis.is_symlink() and all(
@@ -426,7 +453,7 @@ def package_cut(server, body):
             try:
                 (work / "rough.mp4").rename(staged / "clip.mp4")
                 result = start(server, dict(token=token, title=title + " · 特效包装",
-                                            category=category, srt=srt),
+                                            category=category, strategy=direction, srt=srt, packaging=packaging),
                                rough_origin=dict(id=key, preview=state.get("preview")))
             finally:
                 shutil.rmtree(staged, ignore_errors=True)
@@ -441,6 +468,10 @@ def package_cut(server, body):
 
 
 def start(server, opts, *, rough_origin=None):
+    direction = strategy.choice(opts)
+    if direction:
+        opts = dict(opts, category=strategy.CATEGORIES[direction])
+    packaging = miniature.choice(opts)
     token = opts["token"]
     voice = opts.get("voiceToken")
     require(isinstance(token, str) and re.fullmatch(TOKEN, token), "请重新选择视频或音频")
@@ -480,7 +511,6 @@ def start(server, opts, *, rough_origin=None):
             # Snapshot references before starting transcription. No lengthy work under the lock.
             (Path(tmp) / "input").mkdir()
             with library.lock(server.staging):
-                proposal = proposal_inputs(opts, server.staging, Path(tmp))
                 if voice:
                     parent = work if solo else original.parent
                     recording = Path(tmp) / "voice.m4a"
@@ -488,11 +518,14 @@ def start(server, opts, *, rough_origin=None):
                     os.link(parent / "voice.m4a", recording)
                     os.link(parent / original.name, raw)
                 parts = [video] if video else []
+                originals = list(parts)
                 for i, key in enumerate(tokens[1:], 1):
                     src = video_sequence.staged(server.staging / key)
+                    originals.append(src)
                     link = Path(tmp) / f"source{i}{src.suffix}"
                     os.link(src, link)
                     parts.append(link)
+                proposal = proposal_inputs(opts, server.staging, Path(tmp), list(zip(tokens, originals)))
             if len(parts) > 1:
                 video = video_sequence.join(parts, Path(tmp))
             if solo:
@@ -513,6 +546,7 @@ def start(server, opts, *, rough_origin=None):
                 video,
                 "--category",
                 opts["category"],
+                "--packaging", packaging,
                 "--title=" + title,
             ]
             if solo:
@@ -536,6 +570,13 @@ def start(server, opts, *, rough_origin=None):
                     err = "本机识别模型不可用，请补充 SRT，或配置 SIXULTRA_MODEL 后重试"
                 raise ValueError(err or "视频处理未完成")
             p = read(new / "project.json")
+            if direction:
+                p["strategy"] = direction
+            if p["category"] != "自定义":
+                from style_history import frequent
+                styles = frequent(server.projects, p["category"])
+                if styles:
+                    p["recentStyles"] = styles
             if rough_origin:
                 p["roughOrigin"] = rough_origin
             if voice:
@@ -546,7 +587,8 @@ def start(server, opts, *, rough_origin=None):
             if proposal:
                 for item in proposal["assets"]:
                     rel = item["file"]
-                    (Path(tmp) / rel).rename(new / rel)
+                    if rel != p["video"]:
+                        (Path(tmp) / rel).rename(new / rel)
                 p["proposal"] = proposal
             recipes_snapshot = []
             for item in refs:
@@ -604,7 +646,8 @@ def public(server):
     state = relay.public(read(), server.dest)
     import work_progress
     if state["stage"] == "production":
-        state["productionProgress"] = work_progress.progress(state)
+        state["productionProgress"] = (server.dest.production_progress(state)
+            if hasattr(server.dest,"production_progress") else work_progress.progress(state,relay.receipt_for(state)))
     elif state["relayTask"] and state["relayStatus"] in ("sending","waiting","queued"):
         state["taskProgress"] = work_progress.task(state, relay.receipt_for(state))
     return state

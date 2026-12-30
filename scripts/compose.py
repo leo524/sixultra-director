@@ -20,6 +20,7 @@ import audit
 import product
 import subtitles
 import work_progress
+import soundtrack
 from director import active, digest, edit, file, info, pending, read, require, review_scope, run, save
 
 
@@ -60,19 +61,27 @@ def music_bed(p):
     return dict(file=name, digest=digest([wav]), duration=length)
 
 
-def plan(p):
+def plan(p, batch=None):
     require(p["stage"] in ("production", "review") or (p["stage"]=="board" and p.get("trial")), "请在工作台确认分镜")
     fps = float(Fraction(p["fps"]))
-    music = music_bed(p)
+    music = None if batch else music_bed(p)
     density = p.get("sfxDensity", "normal")
     jobs = []
     timeline = []
     sounds = []
+    authored = []
     old = active(p)
     scope = review_scope(p)
     changes = set().union(*scope["targets"].values())
-    for s in p["scenes"]:
+    if batch is not None:
+        require(p["stage"]=="production" and not old and isinstance(batch,list) and 1<=len(batch)<=6
+                and all(isinstance(i,str) and re.fullmatch("[a-zA-Z0-9_-]{1,40}",i) for i in batch)
+                and len(set(batch))==len(batch)
+                and set(batch)<={s["id"] for s in p["scenes"] if s["kind"]!="纯口播"}, "预渲染镜头无效")
+    for idx,s in enumerate(p["scenes"]):
         sid = s["id"]
+        if batch and sid not in batch:
+            continue
         d = Path("shots") / sid
         n = round(s["end"] * fps) - round(s["start"] * fps)
         require(n > 0, "分镜时长不足一帧")
@@ -113,18 +122,32 @@ def plan(p):
         stencil = ""
         if win:
             require(source == "html", "窗口须用独立 HTML Canvas 图层")
-            continuation = (kind == "口播贴片" and timeline
-                            and camera.continues(timeline[-1].get("camera",{}).get("window"),framing["window"]))
+            previous_scene = (p["scenes"][idx-1] if batch and idx else
+                              timeline[-1] if timeline else {})
+            continuation = (kind == "口播贴片" and previous_scene
+                            and camera.continues(previous_scene.get("camera",{}).get("window"),framing["window"]))
             if not timeline and p.get("trial",{}).get("first") and kind=="口播贴片":
                 previous=read()["scenes"][p["trial"]["first"]-1]
                 continuation=camera.continues(previous.get("camera",{}).get("window"),framing["window"])
             require(continuation or (win["mode"] in ("feather", "surround")) == (kind == "口播贴片"),
                     "贴片须用羽化或沿用上一镜的同屏窗口")
             stencil = json.dumps(win,sort_keys=True) + digest([Path(__file__).with_name('window.cjs')])
+        # Equal basenames under different asset subfolders can change which
+        # resource the HTML loads. Keep flat legacy keys for existing projects.
+        paths = sorted(str(f.relative_to(d)) for f in files)
+        tree = json.dumps(paths) if any("/" in name for name in paths) else ""
         key = hashlib.sha256(
-            (str((n, p["width"], p["height"], fps, source)) + digest(files) + stencil).encode()
+            (str((n, p["width"], p["height"], fps, source)) + digest(files) + tree + stencil).encode()
         ).hexdigest()
         layer = "cache/" + key + ".mov"
+        if batch:
+            # Only transparent frames, in a private snapshot. Full planning
+            # will check continuity, audio, captions and scope on the live project.
+            require(source=="html","预渲染只支持 HTML 镜头")
+            cache = os.environ.get("SIXULTRA_BATCH_CACHE")
+            if not cache or not (Path(cache)/Path(layer).name).is_file():
+                jobs.append(dict(html=str(html), key=key, frames=n, aperture=win))
+            continue
         items = []
         for cue in read(audio) if audio.exists() else []:
             # Untagged cues in existing shots remain essential. Never drop
@@ -136,8 +159,15 @@ def plan(p):
             wav = d / cue["file"]
             require(wav.resolve().is_relative_to(d.resolve()), "音效路径无效")
             offset, length = peak(wav)
+            with wave.open(str(wav), "rb") as stream:
+                mono = stream.getnchannels() == 1
+            space = cue.get("space", tier != "detail" and length >= .07)
+            require(type(space) is bool, "空间感须为布尔值 " + sid)
             at = float(cue["at"])
             gain = float(cue.get("gain", 0.18))
+            pan = cue.get("pan", 0)
+            require(type(pan) in (int, float) and -.85 <= pan <= .85, "声像应在 -0.85 到 0.85 之间 " + sid)
+            require(type(cue.get("autoLevel", True)) is bool, "自动电平须为布尔值 " + sid)
             require(
                 0 <= gain <= 1
                 and offset <= at < s["end"] - s["start"]
@@ -153,11 +183,12 @@ def plan(p):
                     time=s["start"] + at - offset,
                     peak=s["start"] + at,
                     offset=offset,
-                    gain=gain,
+                    gain=gain, tier=tier, pan=pan, space=mono and space, autoLevel=cue.get("autoLevel", True),
                     sid=sid,
                 )
             )
         sounds.extend(items)
+        authored.extend(items)
         if not Path(layer).exists():
             if source == "html":
                 jobs.append(dict(html=str(html), key=key, frames=n, aperture=win))
@@ -205,21 +236,31 @@ def plan(p):
                 (key + json.dumps(framing, sort_keys=True)).encode()
             ).hexdigest()
         timeline.append(part)
+    if batch:
+        return dict(jobs=jobs, production=False, **{k:p[k] for k in ("revision","width","height","fps")})
     changed = [v["sid"] for v in timeline if not old or old["hashes"][v["sid"]] != v["key"]]
     if old and pending(p):
         require(set(changed) <= changes, "发现范围外变更")
+    # Keep an approved music mix during unrelated revisions, including legacy projects.
+    previous = (old or {}).get("music")
+    reuse = music and previous and previous.get("digest") == music["digest"]
+    if reuse:
+        music = previous
+    balance = soundtrack.balance(p, authored, None if reuse else music)
     signature_data = [timeline, scope] if scope["batch"] else timeline
     if product.enabled(p):
         signature_data = [signature_data, p["promoVersion"], [s.get("demo") for s in p["scenes"]]]
     if p.get("burnSubtitles"):
         signature_data = [signature_data, subtitles.signature(p)]
+    if sounds or music:
+        signature_data = [signature_data, soundtrack.STAMP]
     if music or density != "normal":
         signature_data = [signature_data, music, density]
     sig = hashlib.sha256(json.dumps(signature_data, sort_keys=True).encode()).hexdigest()
     return dict(
         jobs=jobs, production=p["stage"] == "production",
         timeline=timeline,
-        sounds=sounds, music=music,
+        sounds=sounds, music=music, balance=balance,
         signature=sig, scope=scope, changed=changed,
         **{k: p[k] for k in ["revision", "width", "height", "fps"]},
     )
@@ -355,12 +396,29 @@ def proof(p, pl):
             "sfx": pl["sounds"],
             "sfxDensity": p.get("sfxDensity", "normal"),
             "music": pl.get("music"),
+            "balance": pl.get("balance"),
             "signature": pl["signature"],
         },
         "proof/beats.json",
     )
     report = audit.audit(p, pl, frames, read("proof/layers.json"), opening_pixels(),
                          opening_sound(p, pl))
+    for cue, message in soundtrack.warnings(pl):
+        report["flags"].append(dict(dimension=audit.DIMENSIONS[5], sid=cue["sid"],
+                                    at=cue["peak"], message=message))
+    if p["audio"] and pl.get("music"):
+        args, filters, _ = mix(p, dict(sounds=[], music=pl["music"]), 1, monitor=True)
+        raw = ff("-i", p["video"], *args, "-filter_complex", ";".join(filters),
+                 "-map", "[a]", "-ar", 8000, "-f", "f32le", "-")
+        check = report["musicCheck"] = soundtrack.compare_music(raw)
+        for limit, label in ((-22, "过轻"), (-9, "可能遮盖原声")):
+            for row in check.get("windows", []):
+                delta, t = row["deltaDb"], row["at"]
+                if (delta < limit if limit == -22 else delta > limit):
+                    scene = next((s for s in p["scenes"] if s["end"] > t), p["scenes"][-1])
+                    report["flags"].append(dict(dimension=audit.DIMENSIONS[5], sid=scene["id"], at=t,
+                        message=f"配乐相对原声 {delta:g} dB，{label}，复听此段并核对留白意图。"))
+                    break
     # Limit expression depth for long timelines without dropping cue points.
     terms = [f"eq(n\\,{v})" for v in frames]
     selected = "+".join("("+ "+".join(terms[i:i+20]) +")" for i in range(0,len(terms),20))
@@ -372,19 +430,13 @@ def proof(p, pl):
     )
     # Refresh the actual preview soundtrack at the same gain and timing as the final mix.
     if p["audio"] or pl["sounds"] or pl.get("music"):
-        args, filters, _ = mix(p, pl, 1)
-        ff(
-            "-i",
-            p["video"],
-            *args,
-            "-filter_complex",
-            ";".join(filters),
-            "-map",
-            "[a]",
-            "-c:a",
-            "pcm_s16le",
-            "proof/listen.wav",
-        )
+        master = desktop_master(p,pl,create=True)
+        if master:
+            ff("-i",master,"-map","0:a:0","-c:a","pcm_s16le","proof/listen.wav")
+        else:
+            args, filters, _ = mix(p, pl, 1)
+            ff("-i",p["video"],*args,"-filter_complex",";".join(filters),
+               "-map","[a]","-c:a","pcm_s16le","proof/listen.wav")
     if product.enabled(p):
         study = product.measure(p, pl, pulse)
         study["direction"] = p["ideas"][p["selected"]]["promo"]
@@ -432,14 +484,16 @@ def opening_sound(p, pl, destination=Path("proof/opening-ab.wav")):
     return levels
 
 
-def mix(p, pl, offset, *, master=True, start=0):
+def mix(p, pl, offset, *, master=True, start=0, monitor=False):
     args = []
     filters = []
-    tracks = ["[0:a:0]"] if p["audio"] else []
+    tracks = []
+    if p["audio"]:
+        filters.append("[0:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo[source]")
+        tracks.append("[source]")
     for j, e in enumerate(pl["sounds"]):
         args += ["-i", e["file"]]
-        ms = round(e["time"] * 1000)
-        filters.append(f"[{j + offset}:a]adelay={ms}:all=1,volume={e['gain']}[s{j}]")
+        filters.append(f"[{j + offset}:a]{soundtrack.effect_filter(e)}[s{j}]")
         tracks.append(f"[s{j}]")
 
     music = pl.get("music") if p.get("generateBgm") else None
@@ -451,19 +505,28 @@ def mix(p, pl, offset, *, master=True, start=0):
         fade = min(1.2, full / 4)
         args += ["-stream_loop", "-1", "-ss", start % music["duration"], "-t", length, "-i", music["file"]]
         idx = offset + len(pl["sounds"])
-        filters.append(f"[{idx}:a]aresample=48000,asetpts=PTS-STARTPTS+{start}/TB,"
+        filters.append(f"[{idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                       f"volume={music.get('trimDb', 0)}dB,asetpts=PTS-STARTPTS+{start}/TB,"
                        f"afade=t=in:d={min(.25,fade)},afade=t=out:st={full-fade}:d={fade},"
                        "asetpts=PTS-STARTPTS[bed]")
-        if p["audio"]:
-            # Use the original sound as a sidechain only. SFX never duck the voice.
-            filters.extend(["[0:a:0]asplit=2[original][dry]",
+        if p["audio"] and music.get("threshold", .025) is not None:
+            # The dialogue key is scaled to this recording. Keep legacy review settings.
+            key = (f"threshold={music['threshold']}:ratio=1.4:attack=22:release=380"
+                   if "threshold" in music else "threshold=0.025:ratio=4:attack=15:release=300")
+            filters.extend(["[source]asplit=2[original][dry]",
                             f"[dry]apad,atrim=duration={length}[voice]",
-                            "[bed][voice]sidechaincompress=threshold=0.025:ratio=4:attack=15:release=300[bgm]"])
+                            f"[bed][voice]sidechaincompress={key}[bgm]"])
             tracks[0] = "[original]"
             tracks.append("[bgm]")
         else:
             tracks.append("[bed]")
-    if tracks:
+    if monitor:
+        # Same graph as the mix, before the shared mastering gain. Each channel
+        # contains one mono stem for a small, phone-oriented diagnostic.
+        filters.extend([tracks[0]+"pan=mono|c0=0.5*c0+0.5*c1[dialogue]",
+                        tracks[1]+"pan=mono|c0=0.5*c0+0.5*c1[music]",
+                        "[dialogue][music]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[a]"])
+    elif tracks:
         processing = ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000" if master else ""
         filters.append(
             "".join(tracks)
@@ -471,6 +534,46 @@ def mix(p, pl, offset, *, master=True, start=0):
         )
 
     return args, filters, tracks
+
+
+def desktop_master(p, pl, *, create=False):
+    """Use one lossless master for audition and review. Never re-mix on publication."""
+    record = os.environ.get("SIXULTRA_MIX_RECORD")
+    if not record or not os.environ.get("SIXULTRA_RENDER_PROJECT"):
+        return None
+    args, filters, tracks = mix(p,pl,1)
+    if not tracks:
+        return None
+    inputs = (["-i",p["video"]] if p["audio"] else [])
+    if not p["audio"]:
+        args,filters,_ = mix(p,pl,0)
+    inputs.extend(args)
+    files = [file(inputs[i+1]) for i,arg in enumerate(inputs) if arg=="-i"]
+    # Hash the actual files and the ordered gain, timing, ducking and mix graph.
+    # A project revision or a visual-only change cannot invalidate identical audio.
+    def identity():
+        hashes={f:digest([f]) for f in set(files)}
+        return hashlib.sha256(json.dumps([1,inputs,filters,[hashes[f] for f in files]]).encode()).hexdigest()
+    key=identity()
+    master=Path("cache/desktop-master.wav")
+    require(not master.is_symlink(),"无效混音缓存路径")
+    try:
+        saved=read(record)
+        if (isinstance(saved,dict) and saved.get("source")==key and master.is_file()
+                and digest([master])==saved.get("master")):
+            return master
+    except (OSError,ValueError):
+        pass
+    require(create,"混音来源或母带已变化，请重新运行 proof 并试听")
+    tmp=master.with_name("mix-"+uuid.uuid4().hex+".wav")
+    try:
+        ff(*inputs,"-filter_complex",";".join(filters),"-map","[a]","-c:a","pcm_f64le","-rf64","auto",tmp)
+        require(key==identity(),"混音过程中源文件已变化，请重新运行 proof")
+        os.replace(tmp,master)
+        save(dict(source=key,master=digest([master])),record)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return master
 
 
 def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=None, sounds=None):
@@ -494,13 +597,26 @@ def composite(p, pl, playlist, tail, output, *, sheet=False, start=0, duration=N
         extra, audio = [], []
         if not sheet:
             src = p if duration is None else dict(p, duration=duration, durationFull=p["duration"])
-            extra, af, tracks = mix(src, pl if sounds is None else dict(pl, sounds=sounds), 3 if captions else 2, start=start)
-            filters.extend(af)
-            if tracks:
-                audio = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+            offset=3 if captions else 2
+            master = desktop_master(p,pl) if duration is None and sounds is None and not start else None
+            if master:
+                extra=["-i",master]
+                audio=["-map",f"{offset}:a:0","-c:a","aac","-b:a","192k"]
+            else:
+                extra, af, tracks = mix(src, pl if sounds is None else dict(pl, sounds=sounds), offset, start=start)
+                filters.extend(af)
+                if tracks:
+                    audio = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
         raw = ff(*seek, "-i", p["video"], "-f", "concat", "-safe", "1", "-i", playlist,
            *captions, *extra, "-filter_complex", ";".join(filters), "-map", "[v]", *audio, *output)
         return raw if sheet else bool(audio)
+
+
+def check_desktop_revision(p):
+    expected = os.environ.get("SIXULTRA_RENDER_PROJECT")
+    if expected:
+        require(hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()==expected,
+                "当前项目与本次桌面任务不一致，停止渲染")
 
 
 def render(p, pl):
@@ -535,6 +651,7 @@ def render(p, pl):
     if old and p["active"] != p["versions"][0]["id"] and not pending(p):
         raise ValueError("已恢复上一版。先提交修改意见，或直接下载当前版本。")
     with edit(p["revision"]) as q:
+        check_desktop_revision(q)
         require(q["active"] == p["active"] and q["stage"] == p["stage"]
                 and pending(q) == pending(p) and review_scope(q) == pl["scope"],
                 "本轮意见或范围已变化，停止发布")
@@ -608,13 +725,20 @@ def deliver(expected=None, *, alpha=False):
 if __name__ == "__main__":
     try:
         p = read()
+        check_desktop_revision(p)
         if p["stage"] == "review":
             require(pending(p), "没有待处理的意见，停止重复制作")
         trial=sys.argv[1]=="trial" or sys.argv[1:3]==["plan","trial"]
         if trial:
             import preview
             p=preview.prepare(p,sys.argv[3])
-        pl = plan(p)
+        require(sys.argv[1] in ("plan","proof","review","trial"),"无效制作操作")
+        batch = None
+        if sys.argv[1:3]==["plan","batch"]:
+            require(os.environ.get("SIXULTRA_RENDER_PROJECT"), "需要客户端预渲染任务")
+            batch = json.loads(os.environ["SIXULTRA_RENDER_BATCH"])
+            require(batch,"缺少预渲染镜头")
+        pl = plan(p,batch)
         if sys.argv[1] == "plan":
             print(json.dumps(pl))
         else:

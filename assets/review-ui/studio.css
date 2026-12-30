@@ -1117,9 +1117,6 @@ input[type="range"] {
     min-height: 155px;
     max-height: min(22svh, 220px);
   }
-  #videoRow:not(:has(.good)) {
-    display: none;
-  }
   .studio #pick i {
     font-size: 21px;
     padding: 9px;
@@ -1818,7 +1815,13 @@ dialog:has(.coverPanel) { width:min(910px,94vw); max-height:94svh; padding:24px 
 .ratioPick input:checked+span { background:var(--selected); border-color:var(--accent); color:var(--accent-text); font-weight:650; }
 .ratioPick input:focus-visible+span { outline:2px solid var(--accent); outline-offset:2px; }
 .focusPick svg { width:17px; height:17px; }
-.focusPick span { white-space:nowrap; }
+.focusPick span { white-space:nowrap; flex-direction:column; font-size:14px; gap:5px; padding:8px 3px; }
+#coverForm .focusPick { gap:6px; }
+#coverForm .focusPick label { min-width:0; }
+#coverForm { container-type:inline-size; }
+@container (max-width:340px) {
+  #coverForm .focusPick span { font-size:12px; }
+}
 .coverSide { display:flex; flex-direction:column; align-items:stretch; gap:8px; min-width:0; }
 .coverWell { display:grid; place-items:center; min-height:260px; flex:1; border-radius:12px; background:var(--control); }
 .coverArt { position:relative; width:min(84%,190px); aspect-ratio:3/4; container-type:inline-size; overflow:hidden; border-radius:5px; }
@@ -1842,6 +1845,23 @@ dialog:has(.coverPanel) { width:min(910px,94vw); max-height:94svh; padding:24px 
 .coverThumbs button { position:absolute; top:-6px; right:-6px; padding:0; width:19px; height:19px; min-width:0; line-height:1; font-size:14px; border-radius:50%; color:var(--text); background:var(--surface); border:1px solid var(--line); box-shadow:0 1px 4px var(--shadow-color); }
 #modal .coverArt img { width:100%; height:100%; object-fit:cover; position:absolute; object-position:50% 35%; }
 .coverExamples { display:none; }
+#modal .coverArt[data-focus="balanced"]:not(.finished) .coverPhoto {
+  inset:0; height:55%; object-position:50% 36%;
+}
+.coverArt[data-focus="balanced"]:not(.finished) .coverExamples {
+  display:flex; position:absolute; inset:54% 0 0; background:var(--monitor); gap:1cqw;
+}
+#modal .coverArt[data-focus="balanced"] .coverExamples img {
+  min-width:0; flex:1; object-fit:cover;
+}
+#modal .coverArt[data-focus="balanced"][data-ratio="4:3"]:not(.finished) .coverPhoto {
+  height:100%; width:51%;
+}
+.coverArt[data-focus="balanced"][data-ratio="4:3"]:not(.finished) .coverExamples { inset:0 0 0 51%; }
+.coverArt[data-focus="balanced"][data-ratio="4:3"] .coverExamples img+img { display:none; }
+.coverArt[data-focus="balanced"]:not(.finished) .coverInk {
+  justify-content:center; background:linear-gradient(transparent 24%,var(--media-shade) 52%,transparent 82%);
+}
 .coverArt[data-focus="materials"]:not(.finished) {
   display:grid; grid-template-rows:minmax(0,1fr) auto; background:var(--monitor);
 }
@@ -2264,3 +2284,129 @@ dialog:has(.rewindConfirm) {width:min(460px,92vw);padding:30px}
 .rewindConfirm .row {margin-top:24px;justify-content:flex-end}
 .actionBar > .taskMeter,dialog > .taskMeter {position:absolute;bottom:100%;left:0;right:0;padding:6px 18px;background:var(--surface);box-shadow:0 -4px 16px #1718200a}
 dialog > .taskMeter {position:sticky;bottom:0;padding:8px 0}
+
+/* The same packaging preset travels with uploads and completed rough cuts. */
+.packStyle { container-type:inline-size; }
+.cutNext .packStyle { max-width:780px; margin-bottom:15px; }
+.packStyle h2 { font-size:20px; margin:0 0 11px; }
+.packOptions {
+  display:grid;
+  grid-template-columns:2fr 3fr;
+  gap:11px;
+}
+.packCard {
+  position:relative;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:13px;
+  padding:10px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:12px;
+}
+.packCard:has(:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.packCard:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:3px; }
+.packCard label {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  cursor:pointer;
+  gap:3px;
+  flex:1;
+}
+.packCard label::after { content:""; position:absolute; inset:0; }
+.packCard input { position:absolute; width:1px; height:1px; opacity:0; }
+.packCard b { font-size:16px; line-height:1.45; padding-right:16px; }
+.packCard small { font-size:13px; font-weight:400; color:var(--muted); line-height:1.5; }
+.packCard small:last-child { font-size:12px; }
+.packCard label i {
+  position:absolute;
+  top:12px;
+  right:12px;
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  border:1px solid var(--line);
+  display:grid;
+  place-items:center;
+  color:transparent;
+}
+.packCard input:checked ~ i { color:white; background:var(--accent); border-color:var(--accent); }
+.packCard input:checked + b { color:var(--accent-text); }
+.packCard:has(:disabled) { opacity:.65; }
+.packCard:has(:disabled) * { cursor:wait; }
+.packCard button.packZoom {
+  width:72px;
+  flex:none;
+  position:relative;
+  z-index:1;
+  display:block;
+  min-height:0;
+  height:auto;
+  border:none;
+  padding:0;
+  overflow:hidden;
+  border-radius:7px;
+  cursor:zoom-in;
+}
+.packZoom img { display:block; width:100%; height:auto; }
+.packZoom i {
+  display:grid;
+  place-items:center;
+  position:absolute;
+  bottom:4px;
+  right:4px;
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  background:#121416bd;
+  color:white;
+}
+.packCard i svg { width:13px; height:13px; stroke-width:2.3; }
+.packZoom:hover i { background:var(--accent); }
+.studio dialog:has(.packLarge) {
+  width:fit-content;
+  max-width:none;
+  max-height:none;
+  border:0;
+  background:transparent;
+  padding:0;
+}
+.studio dialog:has(.packLarge)::backdrop { background:#0d0f15dc; }
+.studio dialog:has(.packLarge) #close { border-radius:50%; background:#121316c9; color:white; }
+#modal button.packLarge { padding:0; border:0; display:block; height:auto; cursor:zoom-out; }
+#modal .packLarge img { display:block; width:min(94vw,66vh,1080px); max-height:none; border-radius:10px; }
+@container (max-width:550px) {
+  .packOptions { grid-template-columns:36fr 64fr; }
+  .packCard { gap:9px; }
+  .packCard button.packZoom { width:62px; }
+  .packCard small { font-size:12px; }
+  .packCard label i { right:7px; top:7px; }
+  .packCard b { padding-right:0; }
+}
+@container (max-width:464px) {
+  .packOptions { grid-template-columns:1fr; }
+  .packCard label { padding-right:16px; }
+}
+#packagingChoice:not([hidden]) ~ #proposal #proposalText { flex:none; height:84px; min-height:72px; }
+#packagingChoice:not([hidden]) ~ #proposal #materialDrop { min-height:78px; padding:10px; }
+#packagingChoice:not([hidden]) ~ #proposal #materialDrop i { display:none; }
+@media (max-height:840px) {
+  #packagingChoice:not([hidden]) ~ #proposal { padding:12px 16px; gap:9px; }
+  #packagingChoice:not([hidden]) ~ #proposal #proposalText { height:76px; padding:8px 12px; }
+  #packagingChoice:not([hidden]) ~ #proposal #materialDrop { min-height:66px; padding:5px; }
+}
+
+/* Project video order is independent of the supplementary proposal files. */
+#media #choose svg { width:18px; height:18px; }
+#media:has(#videoRow[hidden]) #drop { max-height:none; }
+#media:has(#videoRow[hidden]) { align-self:stretch; }
+#media #videoRow:not([hidden]) .sequenceHead { padding-top:0; }
+#packParts .clipGrip { cursor:grab; font-size:19px; padding-inline:4px; color:var(--muted); user-select:none; }
+#packParts .dropBefore { box-shadow:inset 0 2px var(--accent); }
+#packParts .dropAfter { box-shadow:inset 0 -2px var(--accent); }
+#proposal .fileLine { min-height:52px; padding:8px 2px; }
+#proposal .fileLine b { font-size:14px; }
+#proposal .voiceOptions { margin:0; }
+#proposal #addVoice { border-top:1px solid var(--line); }

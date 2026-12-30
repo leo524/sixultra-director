@@ -25,7 +25,7 @@ function proposalDetails() {
   const suggestion = p.proposal;
   if (!suggestion) return "";
   const files = suggestion.assets.map((m, i) =>
-    `<a href="${m.file.split("/").map(encodeURIComponent).join("/")}" target="_blank" rel="noopener">${i + 1}. ${esc(m.relativePath || m.name)} ↗</a>`,
+    `<a href="${m.file.split("/").map(encodeURIComponent).join("/")}" target="_blank" rel="noopener">${m.sourceIndex ? "项目视频 " + m.sourceIndex + " · " : (i + 1) + ". "}${esc(m.relativePath || m.name)} ↗</a>`,
   ).join("");
   return (suggestion.text ? showMethod("提案建议", suggestion.text) : "") +
     (files ? '<div class="method"><b>提案素材</b><div class="stack">' + files + '</div></div>' : "");
@@ -35,7 +35,7 @@ function projectIntro() {
     '<section class="startPanel"><h1>' +
     esc(displayProjectTitle(p.title)) +
     '</h1><p class="muted">' +
-    esc(p.category) +
+    esc(p.strategy || p.category) + (p.packaging === "miniature" ? " · 微缩景观" : "") +
     "　·　" +
     p.width +
     " × " +
@@ -549,7 +549,7 @@ function coverBindings(b) {
 
 function coverDialog(version) {
   const ratios = ["3:4", "9:16", "4:3"];
-  const focuses = {person:"人物占比大", materials:"素材占比大"};
+  const focuses = {person:"人物占比大", balanced:"人物与素材平衡", materials:"素材占比大"};
   const scenes = p.scenes.filter(s => ["原创动画", "素材包装"].includes(s.kind) && s.image);
   const samples = scenes.length ? scenes.map(s => s.image) : p.scenes.map(s => s.image).filter(Boolean);
   const examples = samples.length ? [0.22, 0.72].map(f => samples[Math.floor(samples.length * f)]) :
@@ -568,6 +568,8 @@ function coverDialog(version) {
           <div class="ratioPick focusPick">
             <label><input type="radio" name="focus" value="person" checked>
               <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="5"/><path d="M3 22a9 8 0 0 1 18 0Z"/></svg>人物占比大</span></label>
+            <label><input type="radio" name="focus" value="balanced" aria-label="人物与素材平衡">
+              <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="8" r="3.8"/><path d="M0 20a6 6 0 0 1 12 0Z M14 4h10v7H14zm0 9h10v7H14z"/></svg>人物与素材平衡</span></label>
             <label><input type="radio" name="focus" value="materials">
               <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3h12v18H2zm14 0h6v8h-6zm0 10h6v8h-6z"/></svg>素材占比大</span></label>
           </div>
@@ -716,17 +718,21 @@ function coverDialog(version) {
   function paintCover() {
     const b = brief(), latest = match(b), job = history.find(h=>h.id===selectedId) ||
       (latest?.brief.focus || running(latest) || failed(latest) ? latest : null),
-      ready = job?.stage==="ready", material = b.focus==="materials";
+      ready = job?.stage==="ready", material = b.focus==="materials", balanced = b.focus==="balanced";
     art.dataset.ratio = b.ratio;
     art.dataset.focus = b.focus;
     const strip = $(".coverExamples");
-    const candidates = images.materials.length ? images.materials.slice(0,2).map(preview) : examples;
-    if (material && !ready && strip.dataset.photos!==JSON.stringify(candidates)) {
+    // If the brief explicitly names a portrait, don't also show it as an example.
+    const portrait = balanced && images.materials.find(a => Object.entries(b.mentions).some(([label,id]) =>
+      id===a.token && /(?:人物|本人|人像|博主|肖像|头像)\s*$/.test(b.idea.split(label)[0])));
+    const assets = images.materials.filter(a => a!==portrait);
+    const candidates = assets.length ? assets.slice(0,2).map(preview) : examples;
+    if ((material || balanced) && !ready && strip.dataset.photos!==JSON.stringify(candidates)) {
       strip.dataset.photos = JSON.stringify(candidates);
       strip.innerHTML = candidates.map(path => '<img alt="" src="'+esc(path)+'">').join("");
     }
     art.classList.toggle("finished", ready);
-    const src = ready ? job.url : images.materials.length ? candidates[0] : job?.still || backdrop;
+    const src = ready ? job.url : balanced ? (portrait ? preview(portrait) : backdrop) : images.materials.length ? candidates[0] : job?.still || backdrop;
     if (picture.getAttribute("src") !== src) picture.src = src;
     picture.alt = ready ? b.title : "视频取景示意";
     $(".coverInk b").textContent = b.title || "主标题";
@@ -736,13 +742,13 @@ function coverDialog(version) {
     caption.innerHTML = ready ?
       `<a href="${job.url}?download=1" download>${ic("download")} 下载封面 · ${job.size.join(" × ")}</a>` :
       images.materials.length ? "植入素材 · 排版示意" : job?.still ? "已选视频帧 · 排版示意" : material ? "构图示意 · 用分镜图预览素材位置" : "构图示意 · 生成时自动挑选视频帧";
-    const progress = {sampling:"正在提取候选画面…", choosing:material ? "正在挑选案例和演示画面…" : "正在对比人像清晰度、表情和构图…",
+    const progress = {sampling:"正在提取候选画面…", choosing:balanced ? "正在匹配人物和素材画面…" : material ? "正在挑选案例和演示画面…" : "正在对比人像清晰度、表情和构图…",
       designing:"已选中 "+tm(job?.selection?.at || 0)+" 处的画面，正在设计封面…",
       ready:job?.brief.focus ? "封面生成 100% · 可下载原图。" : "旧版封面未记录构图。重新生成时会使用上方选择。", failed:job?.error,
       queued:relayMessage(job?.status, "等待智能选帧。")};
     status.textContent = posting ? "正在发送到原对话…" : !initialized ? "正在读取封面记录…" :
       p.reviewSubmission ? "成片正在修订，新版就绪后可生成封面。" :
-      progress[job?.stage] || (material ? "突出片中的案例和演示细节，人物缩小辅助。" : "突出人物表情和手势，保留原片中的真实形象。");
+      progress[job?.stage] || (balanced ? "人物和素材同样醒目，保留自然场景，避免小窗和遮脸。" : material ? "突出片中的案例和演示细节，人物缩小辅助。" : "突出人物表情和手势，保留原片中的真实形象。");
     const proof = panel.querySelector(".coverProof");
     const working = running(job) && (job.stage !== "queued" || WorkUI.active(job.status));
     if (working) {

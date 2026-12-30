@@ -206,7 +206,7 @@ function projectItems(id) {
   }
   add(batch(id).files,"本条附件");
   if (tab > 0 && id !== "whole") add(clip()?.assets,"当前分镜");
-  add(p.proposal?.assets,"提案素材");
+  for (const a of p.proposal?.assets || []) add([a],a.sourceIndex ? "项目视频 " + a.sourceIndex : "提案素材");
   for (const scene of p.scenes) add(scene.assets,"分镜 " + scene.id);
   for (const note of p.notes.slice().reverse())
     add(note.assets, note.scope === "global" ? "全片意见" : note.sid ? "场景 " + note.sid : "方案 " + (note.choice ? "B" : "A"),note.id);
@@ -708,7 +708,7 @@ function ideas() {
     '" style="--frame-ratio:' + (p.width / p.height) + '">' +
     '<div class="intro"><div><h1>' + (canEdit() ? "选择创意方向" : "创意提案") +
     '</h1><span class="muted">' +
-    esc(p.category) +
+    esc(p.strategy || p.category) + (p.packaging === "miniature" ? " · 微缩景观" : "") +
     "  ·  " +
     tm(p.duration) +
     "  ·  " +
@@ -752,11 +752,11 @@ function subtitleHelp() {
 const rhythms = {low:"低频", normal:"正常", high:"高频"};
 const rhythmHints = {
   low:"开场、转场和关键动作配音效，其他地方多留白。",
-  normal:"跟随主要动作和信息落点，给口播留出空间。",
+  normal:"跟随主要动作，按画面位置安排音效，给口播留出空间。",
   high:"主要动作之外，为次级动作和连贯操作增加轻音效。",
 };
 function musicHelp() {
-  return p.generateBgm ? "生成原创配乐，口播时自动压低音乐。" : "保留原片声音和动作音效，不额外配乐。";
+  return p.generateBgm ? "按内容和节奏设计原创配乐，自动平衡人声与音乐。" : "保留原片声音和动作音效，不额外配乐。";
 }
 function soundSettings() {
   const disabled = canEdit() && !submitted() ? "" : "disabled";
@@ -794,11 +794,11 @@ function updatePackaging(status) {
   const bar = panel.querySelector("progress");
   const percent = status ? status.percent : 0;
   panel.querySelector(".packPhase").textContent = status?.label || "分镜已确认 · 等待制作";
-  panel.querySelector(".packPercent").textContent = percent == null ? "已暂停" : "总进度 " + percent + "%";
+  panel.querySelector(".packPercent").textContent = percent == null ? "已暂停" : (status?.estimated ? "预估 " : "总进度 ") + percent + "%";
   if (percent != null) bar.value = percent;
   bar.hidden = percent == null;
   panel.querySelector('[role="status"]').textContent = percent == null ? "" :
-    percent > 0 ? "审阅版完成后本页自动更新。" : notice();
+    status?.activity || (percent > 0 ? "审阅版完成后本页自动更新。" : notice());
   packView?.update(status?.sid);
 }
 function productionNotice() {
@@ -935,6 +935,8 @@ function board() {
     btn("enlarge", ic("expand"),"icon","全屏查看分镜") + '</div>' +
     '<details class="sceneDesign"><summary><b>画面设计</b><span>' + esc(s.description) +
     '</span></summary><p>' + esc(s.description) + '</p><div class="sceneWords">对应口播　' + esc(s.text) + '</div>' +
+    (s.miniature ? '<div class="sceneWords">' + esc(s.miniature.method + "　" + s.miniature.subject + " · " + s.miniature.action + " → " + s.miniature.result) +
+      '</div><div class="sceneWords">运镜　' + esc(s.miniature.camera) + '</div>' : "") +
     (s.beats || [])
       .map(
         ([t, v]) =>

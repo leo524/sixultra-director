@@ -35,6 +35,18 @@ class ProposalInputs(unittest.TestCase):
     def take(self, **fields):
         return studio.proposal_inputs({"proposal": fields}, self.draft, self.dest)
 
+    def test_auto_director_optional_brief_and_references(self):
+        opts = dict(category="智能导演")
+        self.assertEqual(studio.recipes(opts, self.draft), (None, []))
+        opts.update(brief="开场参考 @演示", ids=["demo"])
+        with patch.object(studio.library, "lookup", return_value={"id": "demo"}):
+            creative, cases = studio.recipes(opts, self.draft)
+        self.assertEqual(creative["brief"], opts["brief"])
+        self.assertEqual(cases, [{"id": "demo"}])
+        prompt = relay.prompt(dict(opts, creative=creative, revision=0, stage="analysis"))
+        self.assertIn("status.creative", prompt)
+        self.assertNotIn(opts["brief"], prompt)
+
     def test_empty_and_text_only(self):
         self.assertIsNone(self.take(text="  "))
         self.assertEqual(

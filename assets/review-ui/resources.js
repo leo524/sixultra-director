@@ -175,9 +175,9 @@ window.Resources = (() => {
         row.setAttribute("role","option");
         const title = document.createElement("b"), sub = document.createElement("small");
         title.textContent = item.library ? "引用导演灵感库" : item.label.slice(2,-1);
-        sub.textContent = item.library ? "创意案例" : [item.source,item.members ? "文件夹 · " + item.members.length + " 份" : type[item.kind] || "素材"].filter(Boolean).join(" · ");
+        sub.textContent = item.library ? "创意案例" : [item.source,item.members ? "文件夹 · " + item.members.length + " 份" : item.projectClip ? "" : type[item.kind] || "素材"].filter(Boolean).join(" · ");
         row.title = title.textContent;
-        if (item.token && item.kind !== "audio") {
+        if (item.token && !item.projectClip && item.kind !== "audio") {
           const thumb = new Image();
           thumb.loading = "lazy";
           thumb.alt = "";

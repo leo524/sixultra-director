@@ -11,6 +11,8 @@ from pathlib import Path
 
 import camera
 import product
+import miniature
+import strategy
 import relay
 from director import board_proof, file, info, read, require, root, save
 
@@ -108,8 +110,9 @@ def request(body, dest):
             "仅为选定范围准备逐镜动画与声音，保留锁定镜头及已有源码，"
             f"用 node render.mjs 项目路径 trial {key}，检查后停在分镜确认，不发布整片。"
         )
-        msg += relay.narration_instruction(p)
+        msg += relay.narration_instruction(p) + strategy.instruction(p)
         msg += relay.subtitle_instruction(p) + relay.sound_instruction(p, "trial") + product.instruction(p, "trial")
+        msg += miniature.instruction(p, "trial")
         result.update(relay.explicit(dest, msg, cache, "trial-" + key))
     return result
 

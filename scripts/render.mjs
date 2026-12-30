@@ -1,4 +1,5 @@
 // node render.mjs PROJECT proof|review|trial [KEY]. Per-shot renderer consumes trusted local HTML only.
+import {launch} from "./browser.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -6,7 +7,8 @@ import { createRequire } from "node:module";
 import { basename, dirname, resolve, sep } from "node:path";
 import { once } from "node:events";
 const [dir, step, keyArg] = process.argv.slice(2);
-if (!dir || !["proof", "review", "trial"].includes(step))
+const batch = step==="batch" && !!process.env.SIXULTRA_RENDER_BATCH;
+if (!dir || (!batch && !["proof", "review", "trial"].includes(step)))
   throw Error("node render.mjs PROJECT proof|review|trial [KEY]");
 process.chdir(dir);
 const py = (...cmd) => {
@@ -25,7 +27,7 @@ const total = jobs.reduce((sum, job) => sum + job.frames, 0);
 const project = basename(process.cwd());
 let lastReport = 0, done = 0;
 function report(phase, fields = {}) {
-  if (!production || step === "trial") return;
+  if (!production || batch || step === "trial") return;
   const file = ".production-" + revision + ".json";
   const tmp = file + "." + process.pid;
   try {
@@ -40,14 +42,12 @@ try {
   for (const { html, key, frames, aperture: spec } of jobs) {
     const sid = basename(dirname(html));
     report("layers", {sid, done, total});
-    if (!browser) {
-      const { chromium } = createRequire(resolve("package.json"))("playwright");
-      browser = await chromium.launch();
-    }
+    if (!browser) browser = await launch();
     const page = await browser.newPage({
       viewport: { width, height },
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 1, serviceWorkers:"block",
     });
+    if (page.routeWebSocket) await page.routeWebSocket("**/*", ws => ws.close());
     let problem;
     page.on("pageerror", (e) => (problem = e));
     page.on("requestfailed", (r) => (problem = Error(r.url())));
@@ -180,5 +180,5 @@ try {
   await browser?.close();
 }
 if (step === "proof") report("proof");
-console.log(py(step, String(revision), keyArg || ""));
+if (!batch) console.log(py(step, String(revision), keyArg || ""));
 if (step === "proof") report("proofed");

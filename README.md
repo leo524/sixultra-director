@@ -1,10 +1,10 @@
 # SixUltra Director · 六叔视频导演
 
-[下载 v0.3.0](https://github.com/leo524/sixultra-director/releases/tag/v0.3.0) · [更新日志](CHANGELOG.md) · [Mac 预览版构建说明](https://github.com/leo524/sixultra-director/blob/v0.3.0/macos/README.md)
+[下载 v0.4.0](https://github.com/leo524/sixultra-director/releases/tag/v0.4.0) · [更新日志](CHANGELOG.md)
 
-在 Codex 对话中启动本机工作台，或自行构建 Mac 预览版并连接本机助手。可以从口播原片开始粗剪，也可以直接上传剪好的视频或旁白录音做包装。
+本仓库维护 Codex Skill 和本地 Web 工作台。可以从口播原片开始粗剪，也可以直接上传剪好的视频做包装。Mac 客户端从本版起单独维护，旧版源码保留在 [v0.3.0](https://github.com/leo524/sixultra-director/tree/v0.3.0/macos)。
 
-特效包装支持单独上传一条音频并选择画幅，也可将配音与视频一起上传。配音从第 0 秒开始，默认替换原声，可选择保留 20% 视频原声。支持 MP3、M4A、WAV、AAC、FLAC、OGG，最大 1 GB。未上传 SRT 时在本机识别旁白。
+特效包装可批量添加项目视频，拖动或用箭头调整顺序。「提案建议」中输入 @ 可引用任一项目视频或补充素材。图片、参考视频、音频、文件夹和全片 SRT 都从这里添加。普通音频用作参考，需替换原声时选择「添加全片配音」。未提供 SRT 时自动识别字幕。
 
 | 入口 | 功能 |
 | --- | --- |
@@ -14,7 +14,11 @@
 | 成片审阅 | 统一提交修改、切换版本、下载 MP4、保存灵感模板 |
 | 生成封面 | 支持 3:4、9:16 和 4:3，可选人物或素材为主，填写创意想法，分别上传多张植入素材和参考图片，用 @ 指定用途 |
 
-提案建议、创意修改、分镜及审片的全片和逐镜意见可多选文件、拖入多个文件夹或粘贴素材。输入 `@` 按文件名或路径查找，选单份文件或整个文件夹，按上下键选择、回车插入。自定义说明也可引用灵感库。意见附件随「保存」关联到当前方案或镜头，最后统一提交。分镜的「补充素材」可单独添加图片或视频。
+提案建议、创意修改、分镜及审片的全片和逐镜意见可多选文件、拖入多个文件夹或粘贴素材。输入 `@` 按文件名或路径查找，选单份文件或整个文件夹，按上下键选择、回车插入。智能导演可引用灵感库。意见附件随「保存」关联到当前方案或镜头，最后统一提交。分镜的「补充素材」可单独添加图片或视频。
+
+新建项目默认「智能导演」，可悬停查看示例，点击「看图对比」并确认选用策略。内容类型依次为智能导演、口播、资讯、实操、产品展示。智能导演可选填建议或引用灵感，标题菜单可切换包装策略。粗剪完成后也可看图选择。插图仅用于理解镜头安排，[包装策略](references/strategy.md)随项目保存。
+
+新建或粗剪完成后，可将「包装风格」从默认的「图形动效」切换到[微缩景观](references/miniature.md)。点击示意图可放大，点击名称或卡片空白处切换。选项与内容类型独立，创建后随项目保留。静态示意图仅供选择，制作按本期文案和素材重新建场。离线 Three.js r180（MIT，许可见 assets/miniature/three.js）按镜使用。
 
 做产品宣传片时选「产品展示」。两案以不同动作呈现产品差异，确认后按真实演示设计取景、声音与停留。导演自审会提示节奏过平、结果过短和音效错位。详见[产品宣传片](references/product.md)，无需另装 huashu-motion。
 
@@ -57,7 +61,7 @@ export NODE_PATH="$PWD/.director-browser/node_modules${NODE_PATH:+:$NODE_PATH}"
 
 - 叠加中文字幕需本机中文字体，可用 `SIXULTRA_SUBTITLE_FONT` 指定字体文件。原片已有字幕时建议关闭叠加。
 - 自动导入使用 Mac 剪映的本地草稿目录。自定义目录可设置 `SIXULTRA_JIANYING_DIR`，草稿 ZIP 另外保留。
-- 发布包只含技能、界面、操作说明和依赖清单。模型、浏览器、视频、草稿、历史项目和个人灵感库均不随包分发。
+- 发布包包含技能、界面、两张包装风格示意图、离线三维组件、操作说明和依赖清单。模型、浏览器、用户视频、草稿、历史项目和个人灵感库均不随包分发。
 
 ## 从源码验证与打包
 
@@ -66,7 +70,7 @@ export NODE_PATH="$PWD/.director-browser/node_modules${NODE_PATH:+:$NODE_PATH}"
 ```sh
 python -m unittest discover -s tests
 node --test tests/*.test.cjs
-git archive --format=zip --prefix=sixultra-director/ -o sixultra-director.skill HEAD SKILL.md README.md CHANGELOG.md requirements.txt assets/review-ui references scripts
+git archive --format=zip --prefix=sixultra-director/ -o sixultra-director.skill HEAD SKILL.md README.md CHANGELOG.md requirements.txt assets/review-ui assets/miniature references scripts
 cp sixultra-director.skill sixultra-director.zip
 shasum -a 256 sixultra-director.skill sixultra-director.zip > SHA256SUMS
 ```

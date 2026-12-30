@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import product
+import miniature
+import strategy
 SKILL = Path(__file__).resolve().parent.parent
 # Request-local roots isolate concurrent browser tabs. CLI tools continue to use cwd.
 _REQUEST_ROOT = ContextVar("director_project", default=None)
@@ -37,6 +39,7 @@ def project_at(folder):
 
 
 SLOTS = {
+    **strategy.SLOTS,
     "自定义": "开场引入 信息展开 关键细节 重点表达 节奏转折 收束回应",
     "口播": "创意开场 轻量贴片 组合贴片 概念动画 信息动画 特色场景",
     "资讯": "新闻开场 人物贴片 新闻原文 素材包装 数据对比 事件解读",
@@ -273,6 +276,8 @@ def init(a):
         dict(
             title=a.title or src.stem,
             category=a.category,
+            **({"strategy": a.category} if a.category in strategy.SLOTS else {}),
+            packaging=getattr(a, "packaging", "auto"),
             **({"promoVersion": 1} if a.category == product.CATEGORY else {}),
             slots=(SLOTS[a.category].replace("人物贴片", "信息图解").replace("轻量贴片 组合贴片", "重点提炼 图文组合")
                    if ratio else SLOTS[a.category]).split(),
@@ -330,6 +335,8 @@ def ideas(raw, expected=None):
         require(len(used) == 12, "需要 12 个不同的画面")
         if product.enabled(p):
             product.check_ideas(items)
+        if miniature.enabled(p):
+            miniature.check_ideas(items)
         for n in pending(p):
             require(
                 items[n["choice"]] != p["ideas"][n["choice"]],
@@ -436,6 +443,8 @@ def board(raw, expected=None):
         p.update(stage="board", scenes=items)
         if product.enabled(p):
             product.check_board(p, file)
+        if miniature.enabled(p):
+            miniature.check_board(items)
         if p.get("category") == "口播":
             camera.check_portrait(p, camera.board_timeline(p))
         for n in p["notes"]:
@@ -663,6 +672,7 @@ def main():
         if name == "init":
             s.add_argument("video")
             s.add_argument("--category", required=True, choices=SLOTS)
+            s.add_argument("--packaging", choices=miniature.STYLES, default="auto")
             s.add_argument("--srt")
             s.add_argument("--audio-ratio")
             s.add_argument("--speech")
@@ -753,6 +763,9 @@ def main():
                     )
                 },
                 "category": p.get("category"),
+                **({"strategy": p["strategy"], "slots": p["slots"]} if p.get("strategy") else {}),
+                "packaging": p.get("packaging", "auto"),
+                **({"recentStyles": p["recentStyles"]} if p.get("recentStyles") and p["stage"] == "analysis" else {}),
                 **({"promoVersion": 1, "slots": p["slots"]} if product.enabled(p) else {}),
                 "creative": p.get("creative"),
                 "burnSubtitles": p.get("burnSubtitles", False),

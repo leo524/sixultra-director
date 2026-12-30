@@ -55,6 +55,41 @@ class SoundSettings(unittest.TestCase):
             compose.plan(p)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_desktop_proof_reuses_the_exact_mix_for_review(self):
+        p=dict(self.p,stage="production",audio=True,generateBgm=True)
+        compose.ff("-f","lavfi","-i","color=s=360x240:r=30:d=3",
+                   "-f","lavfi","-i","sine=frequency=480:duration=3","-c:v","libx264","-c:a","aac",p["video"])
+        compose.ff("-f","lavfi","-i","sine=frequency=120:duration=3","audio/bgm.wav")
+        compose.ff("-f","lavfi","-i","sine=frequency=800:duration=0.1","shots/01/fx.wav")
+        d.save([dict(file="fx.wav",at=.5)],"shots/01/sounds.json")
+        pl=compose.plan(p)
+        compose.concat(p,pl)
+        with patch.dict(os.environ,SIXULTRA_MIX_RECORD=str(Path.cwd()/"record"),SIXULTRA_RENDER_PROJECT="test"):
+            compose.proof(p,pl)
+            master=compose.desktop_master(p,pl)
+            before=master.stat().st_ino
+            heard=d.digest(["proof/listen.wav"])
+            compose.proof(p,pl)
+            self.assertEqual(master.stat().st_ino,before)
+            self.assertEqual(d.digest(["proof/listen.wav"]),heard)
+            with patch.object(compose,"ff",wraps=compose.ff) as ff:
+                self.assertTrue(compose.composite(p,pl,"cache/all.txt","null",["-t",3,"review.mp4"]))
+                self.assertIn(str(master),list(map(str,ff.call_args.args)))
+                self.assertNotIn("sidechaincompress",str(ff.call_args.args))
+            self.assertTrue(d.info("review.mp4")["audio"])
+            for f in (Path(p["video"]),Path("audio/bgm.wav"),Path(pl["sounds"][0]["file"]),master):
+                data=f.read_bytes()
+                f.write_bytes(data+b"x")
+                with self.assertRaises(ValueError):
+                    compose.desktop_master(p,pl)
+                f.write_bytes(data)
+            pl["sounds"][0]["gain"]+=.01
+            with self.assertRaises(ValueError):
+                compose.desktop_master(p,pl)
+            compose.proof(p,pl)
+            self.assertNotEqual(heard,d.digest(["proof/listen.wav"]))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
     def test_sound_layers_and_mix(self):
         p = dict(self.p, stage="production")
         compose.ff("-f", "lavfi", "-i", "color=c=0x375086:s=360x240:r=30:d=3",

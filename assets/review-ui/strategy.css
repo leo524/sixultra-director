@@ -1,0 +1,329 @@
+/* Illustration controls are scoped to the chooser, never the finished film. */
+.strategyPicker,
+.strategyGrid {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+#cutDirection {
+  margin-bottom: 18px;
+  max-width: 780px;
+}
+.strategyHeading,
+.strategyFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.strategyHeading {
+  justify-content: space-between;
+}
+.strategyHeading h2 {
+  position: relative;
+  gap: 5px;
+  margin: 0;
+}
+.strategyHeading select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.strategyHeading h2:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.strategyIcon {
+  display: block;
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.strategyHeading button.strategyCompare {
+  padding: 4px 0 4px 6px;
+  font-size: 14px;
+  font-weight: 550;
+  gap: 5px;
+}
+.strategyGrid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.strategyGrid button.strategyCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 0;
+  white-space: normal;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+  transition:
+    box-shadow 0.17s,
+    border-color 0.17s;
+}
+.strategyGrid button.strategyCard:enabled:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: 0 3px 11px #10182814;
+  background: var(--surface);
+}
+.strategyGrid button.strategyCard[aria-checked="true"],
+.strategyGrid button.strategyCard[aria-checked="true"]:enabled:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 1.3px var(--accent);
+}
+.strategyCard .strategyArt,
+.strategyFloat .strategyArt {
+  width: 100%;
+  display: block;
+  height: auto;
+  aspect-ratio: 360/244;
+  flex: none;
+}
+.strategyName {
+  font-size: clamp(14px, 1.07vw, 16px);
+  margin: 9px 0 3px;
+  line-height: 1.4;
+  font-weight: 600;
+  text-align: center;
+}
+.strategyFocus {
+  color: var(--muted);
+  font-size: clamp(11px, .9vw, 13px);
+  line-height: 1.45;
+  padding: 0 3px 10px;
+  text-wrap: balance;
+}
+.strategyTick {
+  display: none;
+  position: absolute;
+  align-items: center;
+  justify-content: center;
+  top: 7px;
+  right: 7px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px white;
+  color: white;
+  width: 19px;
+  height: 19px;
+}
+.strategyTick .strategyIcon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.strategyCard[aria-checked="true"] .strategyTick {
+  display: flex;
+}
+.strategyPicker + .typeHeading[hidden],
+.strategyPicker[hidden] {
+  display: none;
+}
+#direction:has(.strategyPicker:not([hidden])) #packagingChoice {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.strategyFloat {
+  position: fixed;
+  z-index: 95;
+  pointer-events: none;
+  width: clamp(268px, 30vw, 324px);
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow:
+    0 18px 54px #19203428,
+    0 2px 8px #26304412;
+  border: 1px solid #0001;
+  padding: 10px;
+}
+.strategyFloat::before {
+  content: "";
+  position: absolute;
+  left: var(--pin);
+  top: -7px;
+  width: 14px;
+  height: 14px;
+  background: var(--surface);
+  transform: translateX(-50%) rotate(45deg);
+  border-top: 1px solid #0001;
+  border-left: 1px solid #0001;
+}
+.strategyFloat.above::before {
+  top: auto;
+  bottom: -7px;
+  transform: translateX(-50%) rotate(225deg);
+}
+.strategyFloat .strategyArt {
+  border-radius: 9px;
+}
+.strategyFloat h3 {
+  margin: 12px 6px 4px;
+  font-size: 16px;
+}
+.strategyFloat small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.strategyFloat p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 0 6px 5px;
+}
+.studio dialog:has(.strategyDialog) {
+  width: min(1280px, 94vw);
+  max-height: 92vh;
+  border: none;
+  border-radius: 20px;
+  padding: clamp(18px, 2.1vw, 30px);
+  box-shadow: 0 24px 85px #19182533;
+}
+.studio dialog:has(.strategyDialog)::backdrop {
+  background: #0b102066;
+  backdrop-filter: blur(5px);
+}
+.studio dialog:has(.strategyDialog) #close {
+  right: 24px;
+  top: 24px;
+  border-radius: 50%;
+}
+.strategyDialog #strategyTitle {
+  font-size: 24px;
+  margin-block: 0;
+}
+.strategyDialog p {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+.strategyDialog .strategyGrid {
+  margin: 25px 0;
+  gap: 14px;
+}
+.strategyDialog .strategyTick {
+  width: 23px;
+  height: 23px;
+  top: 10px;
+  right: 10px;
+}
+.strategyCopy {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  text-align: left;
+  padding: 17px 14px;
+}
+.strategyCopy strong {
+  font-size: 18px;
+  color: inherit;
+}
+.strategyCopy > span {
+  text-wrap: balance;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.65;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.strategyCopy small {
+  font-size: 14px;
+  line-height: 1.5;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.strategyFoot {
+  padding-top: 19px;
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+}
+.strategyFoot small {
+  font-size: 14px;
+  color: var(--muted);
+  margin-right: auto;
+}
+.strategyFoot button {
+  border-radius: 9px;
+  padding: 10px 20px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .strategyFloat:not([hidden]),
+  dialog[open]:has(.strategyDialog) {
+    animation: strategyShow 0.16s ease-out both;
+  }
+  @keyframes strategyShow {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+@media (max-width: 1140px) {
+  .strategyDialog .strategyGrid {
+    gap: 9px;
+  }
+  .strategyCopy {
+    padding: 12px;
+  }
+  .strategyCopy strong {
+    font-size: 16px;
+  }
+  .strategyCopy > span {
+    font-size: 13px;
+  }
+  .strategyGrid {
+    gap: 7px;
+  }
+}
+@media (max-width: 930px) {
+  .strategyDialog .strategyGrid {
+    grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  }
+  .strategyFoot small {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .strategyGrid {
+    gap: 5px;
+  }
+  .strategyTick {
+    width: 14px;
+    height: 14px;
+    right: 4px;
+    top: 4px;
+  }
+  .strategyName {
+    font-size: 12px;
+    line-height: 32px;
+  }
+  .strategyFloat {
+    display: none;
+  }
+  .strategyDialog .strategyGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .strategyDialog #strategyTitle {
+    font-size: 19px;
+  }
+  .strategyFoot button {
+    padding: 8px 10px;
+  }
+}

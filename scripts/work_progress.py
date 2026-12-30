@@ -58,15 +58,18 @@ def encoded(name):
     return int(counts[-1]) if counts else 0
 
 
-def progress(p):
+def progress(p, receipt=None, phase_hint=None):
     # Four equal milestones: source layers, rendered frames, checks, encoded movie.
     # A checked preview is still not a published file.
     def result(percent, label, sid=None):
         return dict(percent=percent, label=label, sid=sid)
 
+    since = (receipt or {}).get("started") or 0
+    if phase_hint=="checking":
+        return dict(result(1,"正在检查本机渲染环境"), estimated=True)
     path = marker(p)
     try:
-        if path.is_file() and not path.is_symlink() and path.stat().st_size < 4096:
+        if path.is_file() and not path.is_symlink() and path.stat().st_size < 4096 and path.stat().st_mtime >= since:
             rec = read(path)
             if rec["revision"] == p["revision"] and rec["project"] == root().name:
                 phase = rec["phase"]
@@ -105,6 +108,8 @@ def progress(p):
     shots = root() / "shots"
     targets = [s["id"] for s in p["scenes"] if s["kind"] != "纯口播"]
     if not targets:
+        if phase_hint:
+            return dict(result(5,"渲染环境已就绪 · 准备合成"), estimated=True)
         return result(0, "分镜已确认 · 等待合成")
     available = []
     for sid in targets:
@@ -119,6 +124,13 @@ def progress(p):
                 available.append(sid)
         except OSError:
             continue
+    if phase_hint:
+        if not available:
+            label = "准备动效与声音" if since and any(recent(root()/"work", since)) else "核对分镜与素材"
+            return dict(result(5 if label=="准备动效与声音" else 3,
+                               f"本机渲染已就绪 · {label} · 共 {len(targets)} 镜动效"), estimated=True)
+        return result(5 + 20 * len(available) // len(targets),
+                      f"动效源文件就绪 · {len(available)} / {len(targets)} 镜")
     return result(25 * len(available) // len(targets),
                   f"动效源文件就绪 · {len(available)} / {len(targets)} 镜")
 

@@ -266,6 +266,7 @@ const Workspace = (() => {
   }
   fold.onclick = () => {
     compact = document.body.classList.contains("folded") ? "open" : "compact";
+    window.sixDesk?.rail(compact);
     try {localStorage.setItem(key,compact)} catch {}
     resize();
   };
@@ -318,11 +319,14 @@ const Workspace = (() => {
     entries.textContent = "正在读取项目…";
     try {
       sync(await WorkUI.readStatus("/studio"));
-      entries.replaceChildren(...catalog.projects.map(entry=>projectLink(entry,true)));
+      if (window.sixDesk && catalog.projects.length)
+        window.sixDesk.filter(entries,catalog.projects,projectLink);
+      else entries.replaceChildren(...catalog.projects.map(entry=>projectLink(entry,true)));
       if(!catalog.projects.length) entries.textContent = "还没有项目";
     } catch { entries.textContent = "暂时无法读取最近项目。"; }
   }
   function settings() {
+    if(window.sixDesk)return window.sixDesk.open("general");
     const list=open("设置");
     list.innerHTML=`<label>侧栏显示<select aria-label="侧栏显示"><option value="">根据窗口宽度</option><option value="open">展开</option><option value="compact">收起</option></select></label>`;
     const select=list.querySelector("select");
@@ -337,6 +341,7 @@ const Workspace = (() => {
       agent.textContent="管理 AI 助手 →";
       agent.onclick=()=>{dialog.close();window.sixAgents()};
       list.append(agent);
+
     } else {
       const status=document.createElement("p");
       status.textContent=catalog?.canRelay ? "任务将发送到启动工作台的对话。" : "从对话启动工作台后，可自动发送任务。";
@@ -359,5 +364,5 @@ const Workspace = (() => {
   rail.addEventListener("click",navigate);
   dialog.addEventListener("click",navigate);
   if(!studio) WorkUI.readStatus("/studio").then(sync).catch(()=>{});
-  return {sync,beforeLeave(fn){guard=fn},project(data){project=data}};
+  return {sync,setRail(value){compact=value;resize()},canLeave(){return guard?.()!==false},beforeLeave(fn){guard=fn},project(data){project=data}};
 })();

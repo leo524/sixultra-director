@@ -161,6 +161,15 @@ class CoverTests(unittest.TestCase):
         self.assertEqual([h["brief"]["focus"] for h in cover.history("v1")],
                          ["materials", "person"])
 
+    def test_balanced_is_distinct_and_restorable(self):
+        ids = {self.request(focus=f)["id"] for f in ("materials", "person")}
+        job = self.request(focus="balanced")
+        self.assertNotIn(job["id"], ids)
+        self.assertIn("人物与素材平衡", self.send.call_args.args[1])
+        self.assertEqual(self.request(focus="balanced")["id"], job["id"])
+        self.assertEqual(cover.history("v1")[0]["brief"]["focus"], "balanced")
+        self.assertEqual(self.send.call_count, 3)
+
     def test_legacy_request_is_not_queued_twice(self):
         first = self.request()
         path = cover.directory(first["id"]) / "request.json"

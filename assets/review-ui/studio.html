@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="/studio.css" />
     <link rel="stylesheet" href="/rough-view.css" />
     <link rel="stylesheet" href="/resources.css" />
+    <link rel="stylesheet" href="/strategy.css" />
   </head>
   <body class="studio">
     <div id="rail" role="navigation" aria-label="工作台"></div>
@@ -37,7 +38,7 @@
       <div class="cutIntro">
         <h1>原片转剪映草稿</h1>
         <p class="muted">
-          由当前对话的大模型通读口播、精简重录和停顿、校对字幕。视频、音频与字幕分轨，方便在剪映里继续调整。
+          由当前对话的大模型通读口播、精简重录和停顿、校对字幕。项目视频分轨，方便在剪映里继续调整。
         </p>
       </div>
       <input
@@ -71,9 +72,9 @@
       <div class="setup">
         <section class="panel" id="media">
           <div class="row split">
-            <h2>视频、音频与字幕</h2>
+            <h2>项目视频</h2>
             <button class="textAction" id="choose">
-              <i data-i="upload"></i>上传文件
+              <i data-i="upload"></i>添加视频
             </button>
           </div>
           <input
@@ -81,21 +82,13 @@
             id="files"
             type="file"
             multiple
-            accept=".mov,.mp4,.webm,.mkv,.m4v,.mp3,.wav,.m4a,.aac,.flac,.ogg,.srt"
-          />
-          <input
-            hidden
-            id="videoPick" multiple
-            type="file"
-            accept=".mov,.mp4,.m4v,.mkv,.webm"
+            accept=".mov,.mp4,.webm,.mkv,.m4v"
           />
           <input hidden id="replacePick" type="file" multiple accept=".mov,.mp4,.webm,.mkv,.m4v" />
-          <input hidden id="voicePick" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg" />
-          <input hidden id="capPick" type="file" accept=".srt" />
           <div id="drop">
             <button id="pick">
-              <i data-i="upload"></i><b>点击或拖入视频、音频和字幕</b
-              ><span>可单独上传旁白，也可给视频配音</span>
+              <i data-i="upload"></i><b>点击或拖入一段或多段视频</b
+              ><span>支持批量上传，添加后可调整顺序</span>
             </button>
             <video
               id="watch"
@@ -109,15 +102,15 @@
             </div>
           </div>
           <div id="videoRow"></div>
-          <div id="voiceRow"></div>
-          <div id="capRow"></div>
           <p id="mediaHint" class="muted">未上传字幕时，将在本机自动识别。</p>
         </section>
         <section id="direction">
+          <div id="directionPicker" hidden></div>
           <div class="row typeHeading">
             <h2>内容类型</h2><span id="typeHint" class="muted"></span>
           </div>
           <div id="types" role="group" aria-label="内容类型"></div>
+          <div id="packagingChoice" hidden></div>
           <div class="panel" id="writing" hidden>
             <div class="row split">
               <h2><i data-i="pen"></i>创意说明</h2>
@@ -142,25 +135,32 @@
             <div class="row split proposalHead">
               <h2 id="proposalHeading"><label for="proposalText">提案建议</label><small>选填</small></h2>
               <div class="row proposalPick">
+                <button type="button" id="startBrief" class="textAction" hidden>引用灵感</button>
                 <button id="citeMaterial" class="textAction" type="button" aria-label="引用素材" title="引用素材">@</button>
                 <details class="deskPopup">
                   <summary><i data-i="upload"></i>添加素材</summary>
                   <div class="popupBody">
                     <button id="addMaterial" type="button">选择文件</button>
                     <button id="addFolder" type="button">选择文件夹</button>
+                    <button id="addVoice" type="button" data-pick="voice">添加全片配音</button>
+                    <button id="addCap" type="button" data-pick="cap">添加 SRT 字幕</button>
                   </div>
                 </details>
               </div>
             </div>
             <textarea id="proposalText" maxlength="6000" rows="4"
               placeholder="可以写下想突出的内容、开场节奏或素材用法，也可以只上传参考素材。"></textarea>
+            <input hidden id="voicePick" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg" />
+            <input hidden id="capPick" type="file" accept=".srt" />
+            <div id="voiceRow" hidden></div>
+            <div id="capRow" hidden></div>
             <input id="materialFiles" type="file" multiple hidden
-              accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.wav,.aac,.flac,.ogg" />
+              accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.wav,.aac,.flac,.ogg,.srt" />
             <input id="materialFolder" type="file" webkitdirectory multiple hidden />
             <button id="materialDrop" aria-label="选择提案参考素材">
               <i data-i="library"></i>
-              <b>拖入素材文件夹、图片、视频或音频</b>
-              <small>包含子目录 · 仅在本机暂存 · 最多 200 份，单份 1 GB 以内</small>
+              <b>拖入补充素材或文件夹</b>
+              <small>图片、视频、音频或 SRT 字幕 · 输入 @ 引用项目视频和素材</small>
             </button>
             <div id="folderList"></div>
             <div id="materialList"></div>
@@ -186,6 +186,7 @@
     <div id="toast" role="status"></div>
     <script src="/handoff.js"></script>
     <script src="/resources.js"></script>
+    <script src="/strategy.js"></script>
     <script src="/studio.js"></script>
   </body>
 </html>

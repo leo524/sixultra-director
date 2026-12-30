@@ -22,6 +22,7 @@ const icons = {
   film: "M2 4h20v16H2zM6 4v16M18 4v16M2 9h4m-4 6h4m12-6h4m-4 6h4",
   cc: "M2 5h20v14H2zM10 10a3 3 0 1 0 0 4m8-4a3 3 0 1 0 0 4",
   swap: "M3 7h17l-4-4m5 14H4l4 4",
+  zoom: "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6M7 10h6m-3-3v6",
   ok: "M4 13l5 5L20 6",
 };
 const icon = (k) =>
@@ -31,19 +32,21 @@ const icon = (k) =>
 document
   .querySelectorAll("[data-i]")
   .forEach((i) => (i.innerHTML = icon(i.dataset.i)));
-const categories = ["口播", "资讯", "实操", "产品展示", "自定义"],
+const categories = ["智能导演", "口播", "资讯", "实操", "产品展示"],
   typeHints = [
+    "让 AI 按内容安排真人、动画和演示镜头",
     "保留真人讲解，用贴片和图解突出观点",
     "梳理事件脉络，结合信源与数据对照",
     "放大关键操作，展示步骤和结果",
     "产品宣传片，用真实演示突出差异",
-    "自己写创意说明，可引用灵感库案例",
   ];
 const listing = location.pathname === "/library",
   dlg = $("dialog"),
   brief = $("#brief");
 const fresh = () => ({
-  category: "口播",
+  category: "智能导演",
+  strategy: null,
+  packaging: "auto",
   title: "",
   ids: [],
   brief: "",
@@ -56,7 +59,9 @@ const fresh = () => ({
   capName: "",
 });
 const storage = "sixultra.settings.v2";
-let s = { ...fresh(), ...JSON.parse(localStorage.getItem(storage) || "null") },
+const savedDraft = JSON.parse(localStorage.getItem(storage) || "null");
+if (savedDraft?.category === "自定义") savedDraft.category = "智能导演";
+let s = { ...fresh(), ...savedDraft },
   db = { projects: [], cases: [] },
   posting = false,
   uploading = false,
@@ -145,11 +150,11 @@ function busy() {
       "#create button:not(#generate), #create input,#create textarea,#create select",
     )
     .forEach((b) => (b.disabled = posting));
-  if (uploading || restoring)
-    $("#media").querySelectorAll("input,button,select").forEach(el=>el.disabled=true);
+  if (uploading || restoring || addingMaterials)
+    document.querySelectorAll("#media :is(input,button), #voiceRow :is(button,select), #capRow button, .proposalPick .popupBody button").forEach(el=>el.disabled=true);
   $("#cancel").disabled = posting || uploading || addingMaterials;
   $("#materialDrop").disabled = $("#addFolder").disabled = $("#addMaterial").disabled =
-    posting || addingMaterials || restoring || s.materials.length >= 200;
+    posting || uploading || addingMaterials || restoring || s.materials.length >= 200;
 }
 function paint() {
   let a = E(brief.value) + "\n";
@@ -179,29 +184,101 @@ function refs() {
           `<div class="thumb"><button class="see" data-show="${c.id}"><img src="/library/${c.id}/3.jpg" alt=""><span class="caseName">${E(c.name)}</span></button><button class="remove" aria-label="移除 ${E(c.name)}" data-remove="${c.id}">×</button></div>`,
       )
       .join("") ||
-    '<span class="muted">输入 @ 引用灵感、素材或文件夹。</span>';
+    '<span class="muted">输入 @ 引用项目视频、灵感或补充素材。</span>';
   paint();
 }
+const packagingStyles = [
+  {key: "auto", label: "图形动效", image: "/pack-graphic.webp"},
+  {key: "miniature", label: "微缩景观", image: "/pack-miniature.webp"},
+];
+function packagingChoice(name, selected = "auto") {
+  if (!db.packaging?.includes("miniature")) return "";
+  return `<div class="packStyle"><h2>包装风格</h2>
+    <div class="packOptions" role="radiogroup" aria-label="包装风格">
+    ${packagingStyles.map(({key, label, image}) => `
+      <div class="packCard">
+        <button type="button" class="packZoom" aria-haspopup="dialog" aria-label="放大${label}示意图">
+          <img src="${image}" alt="${label}" width="72" height="96">
+          <i>${icon("zoom")}</i>
+        </button>
+        <label>
+          <input type="radio" value="${key}" name="${name}" ${key === selected ? "checked" : ""}>
+          <b>${label}</b><i>${icon("ok")}</i>
+          ${key === "miniature" ? `<small>耗时更长，Token 消耗更高</small>
+          <small>推荐 GPT-6.3 Astra 或<br>Claude Opus 5.5 / 5.6</small>` : ""}
+        </label>
+      </div>`).join("")}
+    </div></div>`;
+}
+dlg.addEventListener("click", e => {
+  if (e.target === dlg && $("#modal .packLarge")) close();
+});
+document.addEventListener("change", e => {
+  if (e.target.matches('.packOptions input[name="packaging"]')) {
+    s.packaging = e.target.value;
+    save();
+  }
+});
 function settings() {
-  const custom = s.category === "自定义";
-  const hints=typeHints.slice();
-  if(s.voice && !s.videos.length) hints[0]="跟随旁白节奏，用素材和动画讲清重点";
-  $("#types").innerHTML = categories
-    .map(
-      (type, i) =>
-        `<button class="${type === s.category ? "active" : ""}" aria-pressed="${type === s.category}" data-type="${type}">${icon(["mic", "news", "mouse", "box", "pen"][i])}<span>${type}</span><small>${hints[i]}</small></button>`,
-    )
-    .join("");
-  $("#writing").hidden = !custom;
-  $("#typeHint").textContent = hints[categories.indexOf(s.category)];
+  if(!db.packaging?.includes(s.packaging)) s.packaging="auto";
+  const choice=$("#packagingChoice");
+  choice.innerHTML=packagingChoice("packaging",s.packaging);
+  choice.hidden=!choice.innerHTML;
+  const picker = $("#directionPicker");
+  const ready = !!(window.StrategyPicker && db.strategies);
+  // Older listeners may still be draining a task during an upgrade.
+  picker.hidden = !ready;
+  $(".typeHeading").hidden = $("#types").hidden = ready;
+  if (!ready) {
+    s.strategy = null;
+    const hints=typeHints.slice();
+    if(s.voice && !s.videos.length) hints[1]="跟随旁白节奏，用素材和动画讲清重点";
+    $("#types").innerHTML = categories
+      .map(
+        (type, i) =>
+          `<button class="${type === s.category ? "active" : ""}" aria-pressed="${type === s.category}" data-type="${type}">${icon(["film", "mic", "news", "mouse", "box"][i])}<span>${type}</span><small>${hints[i]}</small></button>`,
+      )
+      .join("");
+    $("#typeHint").textContent = hints[categories.indexOf(s.category)];
+  } else {
+    if (s.strategy && !Object.hasOwn(db.strategies,s.strategy)) s.strategy = "智能导演";
+    const legacy = !s.strategy;
+    StrategyPicker.mount(picker, {
+      legacy, value:s.strategy || s.category, solo:s.voice && !s.videos.length, modal, close,
+      onMode(byCategory) {
+        if (byCategory) s.lastStrategy = s.strategy;
+        s.strategy = byCategory ? null : (s.lastStrategy || "智能导演");
+        settings();
+        save();
+      },
+      onChange(name) {
+        if (legacy) s.category = name;
+        else s.strategy = name;
+        updateBrief();
+        save();
+      }
+    });
+  }
+  updateBrief();
+}
+function category() {
+  return s.strategy ? db.strategies?.[s.strategy] : s.category;
+}
+function updateBrief() {
+  const auto = category() === "智能导演";
+  const withBrief = auto && !!(brief.value || s.ids.length);
+  $("#writing").hidden = !withBrief;
+  $("#startBrief").hidden = !auto || withBrief;
   $("#proposalText").placeholder = [
+    "输入 @ 引用项目视频或补充素材，说明开场节奏和素材用法。",
     s.voice && !s.videos.length ? "例如，开场用成品特写，按旁白逐步展示做法。" : "例如，开场保留真人，讲到增长时用上传的图表，重点放大最后一段曲线。",
     "例如，先放报道原图，再放大关键数字。保留来源和日期。",
     "例如，开头先看成果，演示时放大鼠标附近的操作。参考视频只借鉴节奏。",
     "例如，开场让一条原片展开成整套分镜。用录屏演示操作，停在修改前后对比。参考片只借鉴节奏。",
-    "补充素材的具体用法，例如，首图用作开场，视频只参考转场节奏。",
-  ][categories.indexOf(s.category)];
-  if (custom) {
+  ][categories.indexOf(category())] || (s.strategy === "视觉叙事"
+      ? "例如，让观众跟着同一个物件看完整个变化过程。"
+      : "可以写下想突出的内容、开场节奏或素材用法。");
+  if (withBrief) {
     brief.placeholder =
       "描述你想要的画面和节奏，也可以输入 @ 引用灵感或素材。\n例如，开场让十张卡片飞入，演示时放大操作区，人物移至左侧。";
     refs();
@@ -220,7 +297,11 @@ function choose(id) {
   if (!c) return hint("该案例已更新，请重新加载");
   if (!s.ids.includes(id) && s.ids.length >= 12)
     return hint("最多引用 12 个案例");
-  s.category = "自定义";
+  if (category() !== "智能导演") {
+    if (s.strategy) s.lastStrategy = s.strategy;
+    s.strategy = null;
+    s.category = "智能导演";
+  }
   if (!s.ids.includes(id)) s.ids.push(id);
   const end = Math.min(brief.value.length, pos),
     start = brief.value[end - 1] === "@" ? end - 1 : end;
@@ -230,7 +311,7 @@ function choose(id) {
   save();
   close();
   if (listing) location.href = "/new";
-  else brief.focus();
+  else { updateBrief(); brief.focus(); }
 }
 brief.onselect =
   brief.onkeyup =
@@ -313,11 +394,14 @@ async function stageVideos(files, rough, report) {
 // The visible order is the edit order. Keep the selected preview tied to its token.
 function sequenceList(el, parts, active, change, play, rough) {
   const scroll = el.scrollTop;
+  el.ondragstart = el.ondragend = el.ondragleave = el.ondragover = el.ondrop = null;
   el.className = "sequenceList";
   el.innerHTML = parts.map((v, i) => {
     const action = (key, name, mark) =>
       `<button data-move="${key}" title="${name}" aria-label="${name}第 ${i+1} 段">${mark}</button>`;
-    return `<div class="sequenceItem" data-index="${i}">
+    const draggable = !rough && parts.length > 1;
+    return `<div class="sequenceItem" data-index="${i}" ${draggable ? 'draggable="true"' : ""}>
+      ${draggable ? '<span class="clipGrip" title="拖动排序" aria-hidden="true">⠿</span>' : ""}
       <button class="clipSelect" data-move="play" aria-pressed="${active === v.token}" title="预览 ${E(v.filename)}">
         <span>${String(i+1).padStart(2, "0")}</span>
         <b>${E(v.filename)}</b><small>${ms(v.duration)}</small>
@@ -328,9 +412,52 @@ function sequenceList(el, parts, active, change, play, rough) {
     </div>`;
   }).join("");
   el.scrollTop = scroll;
+  const blocked = () => rough ? cutWorking : posting || restoring || uploading || addingMaterials;
+  function move(from, to) {
+    const next = parts.slice();
+    const [part] = next.splice(from, 1);
+    if (to !== null) next.splice(to, 0, part);
+    change(next);
+    if (!rough && to !== null) {
+      const list = $("#packParts");
+      const row = list.children[to];
+      if (row) row.scrollIntoView({block:"nearest"});
+    }
+  }
+  if (!rough && parts.length > 1) {
+    let from = -1;
+    const clear = () => {
+      el.querySelectorAll(".dropBefore,.dropAfter").forEach(row=>row.classList.remove("dropBefore","dropAfter"));
+    };
+    el.ondragstart = e => {
+      const row = e.target.closest(".sequenceItem");
+      if (blocked() || !row) return e.preventDefault();
+      from = Number(row.dataset.index);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", String(from));
+    };
+    el.ondragend = () => { from = -1; clear(); };
+    el.ondragleave = e => { if (!el.contains(e.relatedTarget)) clear(); };
+    el.ondragover = el.ondrop = e => {
+      if (from < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clear();
+      const row = e.target.closest(".sequenceItem");
+      if (blocked() || !row) return;
+      const to = Number(row.dataset.index);
+      if (from === to) return;
+      if (e.type === "drop") {
+        move(from, to);
+        from = -1;
+      } else {
+        row.classList.add(to < from ? "dropBefore" : "dropAfter");
+      }
+    };
+  }
   el.onclick = e => {
     const b = e.target.closest("[data-move]");
-    if (!b || b.disabled || (rough ? cutWorking : posting || restoring || uploading)) return;
+    if (!b || b.disabled || blocked()) return;
     const i = Number(b.parentNode.dataset.index);
     const op = b.dataset.move;
     if (op === "play") {
@@ -338,10 +465,7 @@ function sequenceList(el, parts, active, change, play, rough) {
       play(parts[i].token);
       return;
     }
-    const next = parts.slice();
-    const [part] = next.splice(i, 1);
-    if (op !== "remove") next.splice(i + (op === "up" ? -1 : 1), 0, part);
-    change(next);
+    move(i, op === "remove" ? null : i + (op === "up" ? -1 : 1));
   };
 }
 let selectedVideo = "";
@@ -359,23 +483,28 @@ function setVideos(parts) {
   s.videoName = first?.filename || s.voice?.name || "";
   s.meta = first;
   if (!parts.some(v => v.token === selectedVideo)) previewVideo(s.token);
-  old.filter(v => !parts.some(p => p.token === v.token)).forEach(v => forget(v.token));
+  const removed = old.filter(v => !parts.some(p => p.token === v.token));
+  if (removed.length) unlinkMaterials(removed);
+  removed.forEach(v => forget(v.token));
   resize();
   settings();
   media();
   save();
 }
 function voicePanel() {
-  const v = s.voice, solo = v && !s.videos.length;
-  $("#drop").hidden = !!solo;
-  const name = v ? E(v.name) : "添加音频";
-  const sub = v ? (v.missing ? "录音已过期，请替换或移除" :
-    (solo ? "主音频" : "配音") + " · " + v.duration.toFixed(1) + " 秒") : "可选 · MP3、WAV、M4A、AAC、FLAC、OGG";
+  const v = s.voice;
+  $("#voiceRow").hidden = !v;
+  $("#addVoice").textContent = v ? "替换全片配音" : "添加全片配音";
+  if (!v) {
+    $("#voiceRow").replaceChildren();
+    return;
+  }
+  const name = E(v.name);
+  const sub = v.missing ? "录音已过期，请替换或移除" : "全片配音 · " + v.duration.toFixed(1) + " 秒";
   $("#voiceRow").innerHTML = `<div class="fileLine"><i>${icon("mic")}</i>
     <div><b title="${name}">${name}</b><small>${sub}</small></div>
-    <button data-pick="voice" aria-label="${v ? "替换音频" : "上传音频"}" title="${v ? "替换音频" : "上传音频"}">${icon(v?"swap":"upload")}</button>
-    ${v ? '<button id="clearVoice" aria-label="移除音频">×</button>' : ""}</div>`;
-  if (!v) return;
+    <button data-pick="voice" aria-label="替换配音" title="替换配音">${icon("swap")}</button>
+    <button id="clearVoice" aria-label="移除配音">×</button></div>`;
   $("#clearVoice").onclick = () => {
     s.voice = null;
     s.keepOriginal = false;
@@ -383,9 +512,7 @@ function voicePanel() {
     if (!v.missing) forget(v.token);
   };
   if (v.missing) return;
-  const options = solo ? `<label>成片画幅<select id="voiceRatio">
-    ${["9:16","3:4","16:9","4:3","1:1"].map(r=>`<option ${s.ratio===r?"selected":""}>${r}</option>`).join("")}
-    </select></label>` : s.videos.some(v=>v.audio) ?
+  const options = s.videos.some(v=>v.audio) ?
     `<label>配音方式<select id="voiceMix"><option value="replace">替换视频原声</option>
     <option value="mix" ${s.keepOriginal?"selected":""}>保留 20% 视频原声</option></select></label>` : "";
   $("#voiceRow").insertAdjacentHTML("beforeend", `<div class="voiceOptions">
@@ -395,8 +522,7 @@ function voicePanel() {
   player.onplay = () => $("#watch").pause();
   player.onerror = () => label("音频预览不可用，请重新上传", "error");
   if (options) $("#voiceRow select").onchange = e => {
-    if(solo) s.ratio = e.target.value;
-    else s.keepOriginal = e.target.value === "mix";
+    s.keepOriginal = e.target.value === "mix";
     save();
   };
 }
@@ -407,30 +533,32 @@ function excessVoice() {
 function media() {
   const parts = s.videos;
   const first = parts[0];
-  const summary = first
-    ? `${parts.length} 段 · ${totalTime(parts)} · ${first.width} × ${first.height}`
-    : "选择视频";
-  $("#videoRow").innerHTML = `<div class="sequenceHead">
-    <b>${summary}</b>
-    <button class="textAction" data-pick="video">${first ? "＋ 追加视频" : "添加视频"}</button>
-    ${first ? '<button id="replaceAll">全部替换</button>' : ""}
-    </div><div id="packParts"></div>`;
+  $("#choose").innerHTML = icon("upload") + (first ? "追加视频" : "添加视频");
+  const row = $("#videoRow");
+  row.hidden = !first;
   if (first) {
+    if (!$("#packParts")) {
+      row.innerHTML = `<div class="sequenceHead"><b></b>
+        <button id="replaceAll">全部替换</button></div><div id="packParts"></div>`;
+      $("#replaceAll").onclick = () => $("#replacePick").click();
+    }
+    row.querySelector("b").textContent = `${parts.length} 段 · ${totalTime(parts)} · ${first.width} × ${first.height}`;
     sequenceList($("#packParts"), parts, selectedVideo, setVideos, previewVideo, false);
-    $("#replaceAll").onclick = () => $("#replacePick").click();
-  }
+  } else row.replaceChildren();
   voicePanel();
   const name = s.capName;
   const cc = s.srt ? s.srt.split("-->").length - 1 : 0;
-  $("#capRow").innerHTML = `<div class="fileLine"><i>${icon("cc")}</i>
-    <div><b title="${E(name)}">${E(name || "添加字幕")}</b>
-    <small>${cc ? cc+" 条字幕" : "全片 SRT · 可选"}</small></div>
-    <button data-pick="cap" title="${name ? "替换" : "添加"}字幕">${icon(name ? "swap" : "upload")}</button>
-    ${name ? '<button id="clearCap" aria-label="移除字幕">×</button>' : ""}</div>`;
-  $("#mediaHint").textContent = (parts.length > 1 ? "按列表顺序合为一条视频，画幅以首段为准。" : "") +
-    (s.voice ? (s.voice.missing ? "请先替换或移除已过期的音频。" : !first ? "按录音时长设计全片画面，可在提案建议中补充素材。" :
-      excessVoice() ? "配音超过视频总时长，请缩短录音或追加视频。" : "配音从第 0 秒开始，视频时长不变。") : "") +
-    (s.srt ? "请确认字幕与全片时间一致。" : s.voice ? "未上传字幕时，本机将识别这条录音。" : "未上传字幕时，将在本机自动识别。");
+  $("#capRow").hidden = !cc;
+  $("#addCap").textContent = cc ? "替换 SRT 字幕" : "添加 SRT 字幕";
+  $("#capRow").innerHTML = cc ? `<div class="fileLine"><i>${icon("cc")}</i>
+    <div><b title="${E(name)}">${E(name)}</b><small>全片字幕 · ${cc} 条</small></div>
+    <button data-pick="cap" title="替换字幕" aria-label="替换字幕">${icon("swap")}</button>
+    <button id="clearCap" aria-label="移除字幕">×</button></div>` : "";
+  $("#mediaHint").textContent = [
+    parts.length > 1 ? "拖动或点击箭头排序，按首段画幅合并。" : "",
+    excessVoice() ? "配音超过视频总时长，请缩短配音或追加视频。" :
+      s.srt ? "请确认字幕与全片时间一致。" : "未添加字幕时，将在本机自动识别。",
+  ].join("");
 }
 function showVideo(url) {
   const watch = $("#watch");
@@ -449,30 +577,27 @@ function showVideo(url) {
     watch.load();
   }
 }
-async function upload(files, replace = false) {
-  if (uploading || posting || restoring || !files.length) return;
+async function upload(files, replace = false, extra = false) {
+  if (uploading || posting || restoring || addingMaterials || !files.length) return;
   const list = Array.from(files);
   const cap = list.find(x => /\.srt$/i.test(x.name));
   const videos = list.filter(videoFile);
   const voice = list.find(x => /\.(mp3|wav|m4a|aac|flac|ogg)$/i.test(x.name));
-  if (list.length !== videos.length + Number(!!cap) + Number(!!voice))
-    return hint("支持多段视频、一条主音频和一份 SRT 字幕。其他音频请放入提案建议。");
+  if (!extra && videos.length !== list.length)
+    return hint("这里只添加项目视频，其他文件请放入「提案建议」。");
+  if (extra && (list.length !== 1 || !(voice || cap))) return hint("请添加一条配音或一份 SRT 字幕");
   if (voice && (!voice.size || voice.size > 1024**3)) return hint("请上传 1 GB 以内的非空音频");
   let recorded;
   uploading = true;
   busy();
   const uploadStatus = (text,percent) => {
     label(text);
-    WorkUI.meter($("#save"),"导入音视频",percent,100);
+    WorkUI.meter($("#save"),extra ? "导入配音或字幕" : "导入视频",percent,100);
   };
   try {
     let text;
     uploadStatus("正在读取素材…");
-    if (cap) {
-      if (cap.size > 4000000) throw Error("字幕文件太大");
-      text = new TextDecoder("utf-8", {fatal:true}).decode(await cap.arrayBuffer());
-      if (!text.includes("-->")) throw Error("请选择有效的 SRT 字幕");
-    }
+    if (cap) text = await readCaptions(cap);
     if (voice) {
       recorded = await uploadPart(voice, n => {
         const percent = Math.round(n/voice.size*100);
@@ -500,16 +625,22 @@ async function upload(files, replace = false) {
     busy();
   }
 }
-for (const id of ["files", "videoPick", "replacePick", "voicePick", "capPick"])
+async function readCaptions(file) {
+  if (file.size > 4000000) throw Error("字幕文件太大");
+  const text = new TextDecoder("utf-8", {fatal:true}).decode(await file.arrayBuffer());
+  if (!text.includes("-->")) throw Error("请选择有效的 SRT 字幕");
+  return text;
+}
+for (const id of ["files", "replacePick", "voicePick", "capPick"])
   $("#" + id).onchange = e => {
-    upload(e.target.files, id === "replacePick");
+    upload(e.target.files, id === "replacePick", id === "voicePick" || id === "capPick");
     e.target.value = "";
   };
 $("#choose").onclick = $("#pick").onclick = () => $("#files").click();
 const area = $("#media");
 area.ondragover = (e) => {
   e.preventDefault();
-  area.classList.add("dragging");
+  if (e.dataTransfer.types.includes("Files")) area.classList.add("dragging");
 };
 area.ondragleave = () => area.classList.remove("dragging");
 area.ondrop = (e) => {
@@ -560,7 +691,11 @@ function showMaterials() {
 }
 const forget = Resources.forget;
 const citeMaterial = Resources.install("#brief,#proposalText", field => ({
-  items:s.materials, refs:s.mentions, library:field === brief ? openPicker : null,
+  items:[
+    ...s.videos.map((v,i) => ({token:v.token, name:v.filename, kind:"video", projectClip:true,
+      source:"项目视频 " + String(i+1).padStart(2,"0") + " · " + ms(v.duration)})),
+    ...s.materials.map(m => ({...m, source:"提案素材"})),
+  ], refs:s.mentions, library:field === brief ? openPicker : null,
 }));
 $("#citeMaterial").onclick = () => citeMaterial($("#proposalText"));
 function unlinkMaterials(items) {
@@ -601,7 +736,7 @@ $("#folderList").onclick = e => {
   removed.forEach(m => forget(m.token));
 };
 async function addMaterials(files, entries) {
-  if (posting || restoring || addingMaterials || !files.length && !entries?.length) return;
+  if (posting || uploading || restoring || addingMaterials || !files.length && !entries?.length) return;
   addingMaterials = true;
   busy();
   const errors = [];
@@ -609,11 +744,22 @@ async function addMaterials(files, entries) {
   try {
     materialStatus("正在整理本地素材…");
     WorkUI.meter($("#materialStatus"),"整理素材");
-    const {chosen, skipped} = await Resources.collect(files, entries, s.materials);
+    const {chosen, skipped} = await Resources.collect(files, entries, s.materials, Resources.accept + ",.srt");
+    const captions = chosen.filter(m => /\.srt$/i.test(m.file.name));
+    if (captions.length > 1) errors.push("仅支持一份全片 SRT，请单独添加需要的字幕");
     for (const [i, {file, relative}] of chosen.entries()) {
       materialStatus(`正在导入 ${i + 1} / ${chosen.length} · ${relative || file.name}`);
       WorkUI.meter($("#materialStatus"),"导入素材",i,chosen.length);
       try {
+        if (/\.srt$/i.test(file.name)) {
+          if (captions.length > 1) continue;
+          if (s.srt && !confirm("用「" + file.name + "」替换现有全片字幕？")) continue;
+          s.srt = await readCaptions(file);
+          s.capName = file.name;
+          media();
+          save();
+          continue;
+        }
         const item = await Resources.stage(file, relative);
         s.materials.push(item);
         save();
@@ -661,14 +807,10 @@ document.addEventListener("paste", e => {
 });
 $("#generate").onclick = async () => {
   if (posting || uploading || addingMaterials || restoring || s.materials.some(m => m.missing)) return;
-  if (!s.token && !s.voice) return label("请先上传视频或音频", "error");
+  if (!s.videos.length) return label("请先添加项目视频", "error");
   if (s.voice?.missing) return label("请替换或移除已过期的音频", "error");
   if (excessVoice()) return label("配音超过视频总时长，请调整后再生成", "error");
   if (!$("#name").value.trim()) return $("#name").focus();
-  if (s.category === "自定义" && !brief.value.trim() && !s.proposalText.trim() && !s.materials.length) {
-    label("请填写创意说明或提供提案建议", "error");
-    return brief.focus();
-  }
   save();
   posting = true;
   busy();
@@ -683,15 +825,18 @@ $("#generate").onclick = async () => {
   try {
     WorkUI.meter($("#save"),"创建项目并核对字幕");
     // Keep the unfinished custom draft local when a preset is selected.
-    const { token, title, category, srt } = s;
-    const payload = { token:token || s.voice.token, tokens:s.videos.map(v => v.token), title, category, srt, notify:true };
-    if (s.voice) Object.assign(payload,{voiceToken:s.voice.token,ratio:s.ratio,keepOriginal:s.keepOriginal});
-    if (s.proposalText.trim() || s.materials.length)
+    const { token, title, srt } = s;
+    const selectedCategory = category();
+    const payload = { token, tokens:s.videos.map(v => v.token), title, category:selectedCategory, packaging:s.packaging, srt, notify:true };
+    if (s.strategy || selectedCategory === "智能导演") payload.strategy = s.strategy || selectedCategory;
+    if (s.voice) Object.assign(payload,{voiceToken:s.voice.token,keepOriginal:s.keepOriginal});
+    const mentions = Resources.used(s.mentions, s.proposalText + "\n" + (selectedCategory === "智能导演" ? s.brief : ""));
+    if (s.proposalText.trim() || s.materials.length || Object.keys(mentions).length)
       payload.proposal = {
         text:s.proposalText.trim(), tokens:s.materials.map(m => m.token),
-        mentions:Resources.used(s.mentions, s.proposalText + "\n" + (s.category === "自定义" ? s.brief : "")),
+        mentions,
       };
-    if (category === "自定义")
+    if (selectedCategory === "智能导演")
       Object.assign(payload, { brief: s.brief, ids: s.ids });
     const res = await api("/create", payload);
     localStorage.removeItem(storage);
@@ -995,6 +1140,8 @@ function showResult(v) {
   ${report?.points?.length ? `<details class="cutFacts"><summary>查看待核位置（剪映时间）</summary>
     ${report.points.map(p => `<div>${E(p.time)}　${E(p.text)}</div>`).join("")}</details>` : ""}
   <div class="cutNext">
+    ${!v.packageUrl && db.strategies && window.StrategyPicker ? '<div id="cutDirection"></div>' : ""}
+    ${v.packageUrl ? "" : packagingChoice("cutPackaging")}
     <div class="row cutLinks">
       ${v.packageUrl
         ? `<a class="cutAction" href="${E(v.packageUrl)}">打开包装项目 ${icon("arrow")}</a>`
@@ -1011,22 +1158,33 @@ function showResult(v) {
   if (v.engine === "chat" && v.preview && location.hash === "#cuts") openRoughView(v);
   const install = $("#installDraft");
   const pack = $("#packageCut");
+  const direction = $("#cutDirection");
+  let cutStrategy;
+  if (direction) {
+    cutStrategy = "智能导演";
+    StrategyPicker.mount(direction, {value:cutStrategy, modal, close,
+      onChange(name) { cutStrategy = name; }});
+  }
   if (pack) pack.onclick = async () => {
     if (pack.disabled) return;
     const note = $("#packageHint");
     pack.disabled = true;
+    const options=pack.closest(".cutNext").querySelectorAll(".packStyle input,.packStyle button,#cutDirection button");
+    options.forEach(item=>item.disabled=true);
     if (install) install.disabled = true;
     pack.setAttribute("aria-busy", "true");
     pack.textContent = "正在准备视频…";
     note.textContent = "正在本机按剪点合成视频和原声，并带入校对字幕。完成后自动进入创意提案。";
     WorkUI.meter(note,"准备包装素材");
     try {
-      const result = await api("/rough-package", {id:v.id, preview:v.preview});
+      const result = await api("/rough-package", {id:v.id, preview:v.preview, strategy:cutStrategy,
+        packaging:$('input[name="cutPackaging"]:checked')?.value || "auto"});
       if (cutId === v.id && pack.isConnected) location.assign(result.url);
     } catch (e) {
       pack.removeAttribute("aria-busy");
       pack.innerHTML = "进入特效包装 " + icon("arrow");
       pack.disabled = false;
+      options.forEach(item=>item.disabled=false);
       if (install) install.disabled = false;
       note.textContent = e.message || "项目创建未完成，粗剪草稿已保留。";
     }
@@ -1198,7 +1356,7 @@ async function openPicker() {
   await refresh();
   library();
 }
-$("#cite").onclick = $("#addCase").onclick = openPicker;
+$("#startBrief").onclick = $("#cite").onclick = $("#addCase").onclick = openPicker;
 function ingest() {
   modal(
     `<div class="compact"><h2>采集参考视频</h2><p class="muted">本机提取八张关键帧和节奏特征，保存带声音的预览副本。</p><form id="ingest"><label>视频<input class="formfield" type="file" required accept=".mov,.mp4,.m4v,.webm,.mkv"></label><label>灵感名称<input class="formfield" maxlength="48" placeholder="留空按画面特征命名"></label><label>适用类型<select class="formfield"><option value="">不限</option>${categories.map((c) => "<option>" + c + "</option>").join("")}</select></label><label>特别想学的地方<textarea class="formfield" maxlength="1600" placeholder="选填，例如开场的剪切和运镜"></textarea></label><button class="primary">分析并收录</button>${db.canRelay ? '<label class="learn"><input type="checkbox" id="deep" checked> 同时发回原对话，由导演精读并命名</label>' : ""}</form></div>`,
@@ -1311,12 +1469,22 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const d = b.dataset;
   try {
+    if (b.classList.contains("packZoom")) {
+      const {src, alt} = b.querySelector("img");
+      modal(`<button class="packLarge" type="button" aria-label="关闭${E(alt)}大图"><img src="${E(src)}" alt="${E(alt)}"></button>`);
+      return;
+    }
+    if (b.classList.contains("packLarge")) return close();
     if (d.type) {
       s.category = d.type;
       settings();
       save();
     }
-    if (d.pick) $("#" + d.pick + "Pick").click();
+    if (d.pick) {
+      const popup = b.closest("details");
+      if (popup) popup.open = false;
+      $("#" + d.pick + "Pick").click();
+    }
     if (b.id === "clearCap") {
       s.capName = s.srt = "";
       media();

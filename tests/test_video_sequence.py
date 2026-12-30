@@ -1,4 +1,5 @@
 """Local-only sequence tests. Never enqueue a real job."""
+import json
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,83 @@ class Sequences(unittest.TestCase):
         director.save(dict(id=key, title="测试 · 粗剪", stage="ready", duration=.6, captions=1),
                       folder / "job.json")
         return key, folder
+
+    def test_video_mention_keeps_original_after_join_and_staging_cleanup(self):
+        red, blue = self.part("red"), self.part("blue")
+        proposal = dict(text="第二段 @【红色】", mentions={"@【红色】": red})
+        opts = dict(token=blue, tokens=[blue, red], title="顺序", category="口播",
+                    proposal=proposal, srt="1\n00:00:00,100 --> 00:00:00,800\n测试\n")
+        expected = seq.clip(self.server.staging / red).read_bytes()
+        folder = self.root / studio.start(self.server, opts)["url"].split("/")[2]
+        data = director.read(folder / "project.json")
+        item, = data["proposal"]["assets"]
+        self.assertEqual((item["sourceIndex"], item["name"]), (2, "red.mp4"))
+        self.assertEqual(data["proposal"]["mentions"]["@【红色】"], item["file"])
+        self.assertEqual((folder / item["file"]).read_bytes(), expected)
+        self.assertFalse((self.server.staging / red).exists())
+        self.assertIn("sourceIndex", relay.prompt(data))
+
+    def test_single_clip_mention_reuses_source_and_rejects_unlisted_clip(self):
+        key, other = self.part("red"), self.part("blue")
+        opts = dict(token=key, tokens=[key], title="单段", category="口播",
+                    proposal=dict(text="@【视频】", mentions={"@【视频】": other}),
+                    srt="1\n00:00:00,100 --> 00:00:00,800\n测试\n")
+        with self.assertRaisesRegex(ValueError, "重新 @"):
+            studio.start(self.server, opts)
+        self.assertTrue((self.server.staging / other).is_dir())
+        opts["proposal"]["mentions"]["@【视频】"] = key
+        folder = self.root / studio.start(self.server, opts)["url"].split("/")[2]
+        data = director.read(folder / "project.json")
+        self.assertEqual(data["proposal"]["mentions"]["@【视频】"], data["video"])
+        self.assertTrue((folder / data["video"]).is_file())
+
+    def test_strategy_persists_through_status_and_prompts(self):
+        for name, category in [("智能导演", "智能导演"), ("人物主导", "口播"),
+                               ("视觉叙事", "视觉叙事"), ("演示主导", "实操"), ("商业宣传", "产品展示")]:
+            with self.subTest(name=name):
+                result = studio.start(self.server, dict(token=self.part("blue"), category="口播",
+                    strategy=name, title="策略测试", packaging="miniature",
+                    srt="1\n00:00:00,100 --> 00:00:00,800\n现场\n"))
+                path = self.root / result["url"].split("/")[2]
+                data = director.read(path / "project.json")
+                status = json.loads(subprocess.check_output(
+                    [sys.executable, "-B", director.__file__, "status", path]))
+                for p in (data, status):
+                    self.assertEqual((p["strategy"], p["category"]), (name, category))
+                    self.assertEqual(len(p["slots"]), 6)
+                    self.assertEqual(bool(p.get("promoVersion")), name == "商业宣传")
+                for stage in ("analysis", "directed", "production"):
+                    text = relay.prompt(dict(data, stage=stage))
+                    self.assertIn("「" + name + "」", text)
+                    self.assertIn("references/strategy.md", text)
+                    self.assertIn("references/miniature.md", text)
+
+    def test_strategy_from_cut_only_on_creation(self):
+        key, _ = self.finished_cut()
+        with patch.object(relay, "notify"):
+            first = studio.package_cut(self.server, dict(id=key, strategy="演示主导"))
+            again = studio.package_cut(self.server, dict(id=key, strategy="人物主导"))
+        self.assertEqual(first["url"], again["url"])
+        data = director.read(self.root / first["url"].split("/")[2] / "project.json")
+        self.assertEqual((data["strategy"], data["category"]), ("演示主导", "实操"))
+
+    def test_legacy_and_unrecognized_strategy(self):
+        for value in ["", "unknown", [], {}, False]:
+            with self.assertRaises(ValueError):
+                studio.start(None, dict(strategy=value))
+        self.assertNotIn("strategy.md", relay.prompt(dict(category="口播", stage="analysis", revision=0)))
+
+    def test_miniature_from_cut_and_upload(self):
+        key, _ = self.finished_cut()
+        with patch.object(relay, "notify"):
+            cut = studio.package_cut(self.server, dict(id=key, packaging="miniature"))
+        normal = studio.start(self.server, dict(token=self.part("blue"), category="资讯",
+            title="手法测试", packaging="miniature", srt="1\n00:00:00,100 --> 00:00:00,800\n现场\n"))
+        for item, typ in [(cut, "口播"), (normal, "资讯")]:
+            path = self.root / item["url"].split("/")[2]
+            p = director.read(path / "project.json")
+            self.assertEqual((p["category"], p["packaging"]), (typ, "miniature"))
+            self.assertIn("references/miniature.md", relay.prompt(p))
 
     def test_package_cut_once_and_reopen_from_desktop(self):
         key, folder = self.finished_cut()

@@ -9,7 +9,7 @@
 !/assets/
 !/references/
 !/tests/
-!/macos/
+/macos/
 /scripts/*
 !/scripts/*.py
 !/scripts/*.cjs
@@ -21,12 +21,20 @@
 !/assets/review-ui/*.css
 !/assets/review-ui/*.js
 !/assets/review-ui/*.svg
+!/assets/review-ui/pack-*.webp
 /references/*
 !/references/*.md
 /tests/*
 !/tests/test_*.py
 !/tests/*.test.cjs
+# Desktop-specific tests live with the native client.
+/tests/test_mac_*.py
+/tests/desktop_*.test.cjs
 __pycache__/
 *.py[cod]
 .DS_Store
 .env*
+!/assets/miniature/
+/assets/miniature/*
+!/assets/miniature/rig.js
+!/assets/miniature/three.js
