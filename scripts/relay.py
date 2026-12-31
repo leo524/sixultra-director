@@ -1,4 +1,4 @@
-"""Route explicit workbench actions to the Codex thread that launched the server."""
+"""Route confirmed actions via the launching Codex thread or a local Web inbox."""
 
 import fcntl
 import json
@@ -83,7 +83,7 @@ def status(r):
 def public(project, dest):
     key = task(project)
     r = receipt_for(project) if key else {}
-    state = dict(project, canRelay=bool(dest), relayTask=key, relayStatus=status(r),
+    state = dict(project, canRelay=bool(dest), localRelay=bool(getattr(dest, "local", False)), relayTask=key, relayStatus=status(r),
                  relayAttempt=r.get("attempt", 0))
     if state["relayStatus"] == "failed" and r.get("desktopJob") and hasattr(dest, "failure_hint"):
         state["relayHint"] = dest.failure_hint(r["desktopJob"], project["stage"])

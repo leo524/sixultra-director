@@ -1,5 +1,11 @@
 # SixUltra Director 更新日志
 
+## [v0.4.1](https://github.com/leo524/sixultra-director/releases/tag/v0.4.1) · Web 工作台跨助手接力
+
+- 沿用 Codex 原生队列，缺少队列时自动进入本机接力。助手前台等待可领取一项已确认任务。换版、撤回、重复提交和多个候选均有保护。
+- Web 粗剪支持用户试听原声和剪后音频，按接缝和待核点定位。用户确认绑定本次预览，助手试听记录与用户确认分开。
+- 检查本机剪映版本与草稿格式。遇到不同格式暂停自动写入，保留草稿 ZIP、独立 SRT，按需生成无硬字幕 MP4。
+
 ## [v0.4.0](https://github.com/leo524/sixultra-director/releases/tag/v0.4.0) · 项目视频与包装风格
 
 ### 项目视频和素材引用

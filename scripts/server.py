@@ -102,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             staged = re.fullmatch(r"/staged/(" + studio.TOKEN + r")(?:/(" + studio.TOKEN + r"))?", route)
             reference = re.fullmatch(r"/staged-reference/(" + studio.TOKEN + r")(/thumb|/voice)?", route)
             cut = re.fullmatch(
-                r"/rough/(" + rough_studio.ID + r")/(status|draft\.zip|visual|media|samples)", route
+                r"/rough/(" + rough_studio.ID + r")/(status|draft\.zip|visual|media|samples|rough\.mp4|rough\.srt|original\.wav|listen\.wav|preview\.srt)", route
             )
             download = None
             fallback = "draft.zip"
@@ -125,6 +125,26 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(rough_view.snapshot(job, state))
                     if cut[2] == "samples":
                         path = rough_view.samples(job, state, self.headers.get("Range"))
+                elif cut[2] in ("original.wav", "listen.wav", "preview.srt", "rough.mp4", "rough.srt"):
+                    state = rough_studio.status(job, details=False)
+                    fallback = cut[2]
+                    if cut[2].startswith("rough."):
+                        require(state["stage"] == "ready", "粗剪尚未完成")
+                        path = job / ("粗剪字幕.srt" if cut[2] == "rough.srt" else "rough.mp4")
+                        if cut[2] == "rough.mp4":
+                            receipt = job / ".compatible.json"
+                            require(not receipt.is_symlink() and not path.is_symlink() and
+                                    read(receipt) == dict(preview=state.get("preview"), size=path.stat().st_size,
+                                                          modified=path.stat().st_mtime_ns), "请先生成兼容视频")
+                        download = quote("粗剪-" + cut[1][:8] + path.suffix)
+                    else:
+                        require(state["stage"] == "checking" and state.get("manualReview")
+                                and query == "v=" + state["manualReview"]
+                                and not (job / "analysis").is_symlink(), "试听已过期")
+                        path = job / "analysis" / cut[2]
+                        if cut[2] == "preview.srt":
+                            download = "preview.srt"
+                    require(path.is_file() and not path.is_symlink(), "文件无效")
                 elif cut[2] == "status":
                     state = rough_studio.status(job)
                     if state["stage"] == "ready":
@@ -288,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/rough-sequence",
                 "/rough-confirm",
                 "/rough-package",
+                "/rough-compatible",
+                "/rough-approve",
                 "/rough-jianying",
                 "/collect",
                 "/template-draft",
@@ -436,6 +458,7 @@ def serve(port, projects=None, *, desktop=None, handler=Handler):
             server.dest = server.desktop = desktop
             relay.status.desktop_lookup = desktop.lookup
         else:
-            server.dest = relay.target()
+            from inbox import Inbox
+            server.dest = (None if os.getenv("SIXULTRA_RELAY") == "local" else relay.target()) or Inbox()
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

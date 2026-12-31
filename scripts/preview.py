@@ -104,15 +104,7 @@ def request(body, dest):
     save(spec, cache / ("trial-" + key + ".json"))
     result = ready(key)
     if not result["url"]:
-        msg = (
-            f"请用 $sixultra-director 只制作项目 {json.dumps(str(root()), ensure_ascii=False)} 的分镜预演 {key}。"
-            f"先核对 board 阶段、版本 {p['revision']} 和 cache/trial-{key}.json，过期、已完成或正在制作则停止。"
-            "仅为选定范围准备逐镜动画与声音，保留锁定镜头及已有源码，"
-            f"用 node render.mjs 项目路径 trial {key}，检查后停在分镜确认，不发布整片。"
-        )
-        msg += relay.narration_instruction(p) + strategy.instruction(p)
-        msg += relay.subtitle_instruction(p) + relay.sound_instruction(p, "trial") + product.instruction(p, "trial")
-        msg += miniature.instruction(p, "trial")
+        msg = trial_prompt(p, key)
         result.update(relay.explicit(dest, msg, cache, "trial-" + key))
     return result
 
@@ -161,3 +153,16 @@ def produce(p, pl, key):
     finally:
         playlist.unlink(missing_ok=True)
         out.unlink(missing_ok=True)
+
+
+def trial_prompt(p, key):
+    msg = (
+        f"请用 $sixultra-director 只制作项目 {json.dumps(str(root()), ensure_ascii=False)} 的分镜预演 {key}。"
+        f"先核对 board 阶段、版本 {p['revision']} 和 cache/trial-{key}.json，过期、已完成或正在制作则停止。"
+        "仅为选定范围准备逐镜动画与声音，保留锁定镜头及已有源码，"
+        f"用 node render.mjs 项目路径 trial {key}，检查后停在分镜确认，不发布整片。"
+    )
+    msg += relay.narration_instruction(p) + strategy.instruction(p)
+    msg += relay.subtitle_instruction(p) + relay.sound_instruction(p, "trial") + product.instruction(p, "trial")
+    msg += miniature.instruction(p, "trial")
+    return msg

@@ -24,6 +24,44 @@ def destination():
         return path.resolve()
 
 
+def app_version():
+    import plistlib
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        for name in ("JianyingPro", "剪映专业版", "剪映"):
+            try:
+                with (base / (name + ".app") / "Contents/Info.plist").open("rb") as f:
+                    return str(plistlib.load(f)["CFBundleShortVersionString"])[:32]
+            except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
+                continue
+    return None
+
+
+def compatibility():
+    """Bounded read-only check. A native file format cannot prove importer support."""
+    root = destination()
+    result = dict(version=app_version(), state="unknown" if root else "missing")
+    if not root:
+        return result
+    try:
+        from itertools import islice
+        for entry in islice(root.iterdir(), 80):
+            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_dir():
+                continue
+            info = entry / "draft_info.json"
+            if not info.is_file() or info.is_symlink():
+                continue
+            with info.open("rb") as f:
+                header = f.read(128).removeprefix(b"\xef\xbb\xbf").lstrip()
+            if header.startswith(b"{"):
+                result["state"] = "json"
+            elif header:
+                result.update(state="different", warning="检测到本机草稿格式与生成的 JSON 不同，自动写入已暂停。可先导入 MP4 和 SRT，或手动尝试写入草稿。")
+                break
+    except OSError:
+        result.update(state="unreadable", warning="无法检查本机草稿目录，已暂停自动写入。")
+    return result
+
+
 def leaf(name):
     require(
         name

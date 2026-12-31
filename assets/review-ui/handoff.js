@@ -4,7 +4,8 @@ function canSend(status) {
 }
 function relayMessage(status, result) {
   switch (status) {
-    case "queued": return "已发送到原对话。" + result;
+    case "local": return "等待本机助手领取。若对话已结束，请在原助手说「继续工作台」。";
+    case "queued": return "助手已接收任务。" + result;
     case "waiting": return "已加入原对话队列，等待唤醒。" + result;
     case "sending": return "正在发送到原对话…";
     case "offline": return "暂未连接到原对话。请检查工作台连接后重试。";
@@ -304,8 +305,8 @@ const Workspace = (() => {
     if(!get("agentEntry")) {
       const status = document.createElement("button");
       status.className = "relayInfo";
-      status.dataset.bound = String(!!data.canRelay);
-      status.textContent = data.canRelay ? "已绑定对话" : "未绑定对话";
+      status.dataset.bound = String(!!data.canRelay && !data.localRelay);
+      status.textContent = data.localRelay ? "本机接力" : data.canRelay ? "已绑定对话" : "未绑定对话";
       status.onclick = settings;
       links.replaceChildren(status);
     }
@@ -344,7 +345,7 @@ const Workspace = (() => {
 
     } else {
       const status=document.createElement("p");
-      status.textContent=catalog?.canRelay ? "任务将发送到启动工作台的对话。" : "从对话启动工作台后，可自动发送任务。";
+      status.textContent=catalog?.localRelay ? "本机接力 · 助手正在等待时会自动领取。若已停止等待，在原对话说「继续工作台」。" : catalog?.canRelay ? "任务将发送到启动工作台的对话。" : "从对话启动工作台后，可自动发送任务。";
       list.append(status);
     }
   }

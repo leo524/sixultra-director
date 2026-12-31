@@ -232,7 +232,30 @@ def checked(folder, request):
     return state, src
 
 
-def execute(folder, request, op, preview=None, review=None):
+def manual_audio(work, audio):
+    import numpy as np
+    with wave.open(str(work / "original.wav"), "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        for offset in range(0, len(audio), 160000):
+            chunk = audio[offset:offset + 160000]
+            out.writeframesraw(np.clip(chunk * 32767, -32768, 32767).astype("<i2").tobytes())
+    return digest([work / "original.wav"])
+
+
+def approve(server, body):
+    key = body.get("id")
+    require(isinstance(key, str) and re.fullmatch(rough_studio.ID, key)
+            and body.get("confirmed") is True, "请先试听并确认")
+    folder = server.projects / ("rough-" + key)
+    state = rough_studio.status(folder, details=False)
+    require(state["stage"] == "checking" and state.get("manualReview")
+            and state["manualReview"] == body.get("token"), "试听已换版，请刷新复核")
+    return execute(folder, read(folder / "job.json")["request"], "finish", body.get("preview"),
+                   "用户在工作台确认已复核原声、剪后音频和待核点。助手仅做文本复核。",
+                   approval=body["token"])
+
+
+def execute(folder, request, op, preview=None, review=None, *, manual=False, approval=None):
     state, src = checked(folder, request)
     if op == "status":
         return rough_studio.status(folder)
@@ -261,6 +284,9 @@ def execute(folder, request, op, preview=None, review=None):
                 state.pop("pid", None)
             save(state, folder / "job.json")
 
+        if manual or approval:
+            require(not state["dispatch"].get("requireAudio") and not state["dispatch"].get("desktopJob"),
+                    "此任务要求助手实际试听")
         if op == "analyze":
             try:
                 analyze(src, work, state["seconds"], update)
@@ -268,6 +294,7 @@ def execute(folder, request, op, preview=None, review=None):
                 update("chat", error="原片分析中断，请在原对话中继续处理。")
                 raise
         elif op == "preview":
+            require(manual or not state.get("manualReview"), "已交由用户试听，修订请继续使用 --manual")
             before = digest([work / "decisions.json"])
             decisions = read(work / "decisions.json")
             plan, tl, summary, audio = assemble(src, work, decisions)
@@ -280,6 +307,11 @@ def execute(folder, request, op, preview=None, review=None):
                 before == digest([work / "decisions.json"]),
                 "决定已变化，请重新 preview",
             )
+            if manual:
+                import uuid
+                state.update(manualReview=uuid.uuid4().hex, originalDigest=manual_audio(work, audio),
+                             joins=[dict(source=c["sourceUs"] / 1e6, target=c["targetUs"] / 1e6)
+                                    for c in tl["clips"][1:]])
             update("checking", preview=signature, editorial=summary)
         else:
             require(
@@ -287,6 +319,11 @@ def execute(folder, request, op, preview=None, review=None):
                 "预览与剪辑决定不一致，请重新 preview 并试听",
             )
             require(review and review.strip(), "请记录实际复核情况")
+            require(state.get("manualReview") == approval, "等待工作台用户确认本次试听")
+            if approval:
+                require(not (work / "original.wav").is_symlink() and
+                        digest([work / "original.wav"]) == state["originalDigest"], "原声已变化，请重新复核")
+                state["reviewMode"] = "user"
             tl = read(work / "timeline.json")
             require(
                 tl["source"] == state["source"]
@@ -321,7 +358,10 @@ if __name__ == "__main__":
     parser.add_argument("--request", required=True)
     parser.add_argument("--preview")
     parser.add_argument("--review")
+    parser.add_argument("--manual", action="store_true", help="仅 Web preview，交由用户试听")
     args = parser.parse_args()
+    if args.manual and args.operation != "preview":
+        parser.error("--manual 仅用于 preview")
     try:
         result = execute(
             args.folder.absolute(),
@@ -329,6 +369,7 @@ if __name__ == "__main__":
             args.operation,
             args.preview,
             args.review,
+            manual=args.manual,
         )
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, OSError, KeyError, TypeError) as exc:

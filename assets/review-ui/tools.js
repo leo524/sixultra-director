@@ -746,7 +746,7 @@ function coverDialog(version) {
       designing:"已选中 "+tm(job?.selection?.at || 0)+" 处的画面，正在设计封面…",
       ready:job?.brief.focus ? "封面生成 100% · 可下载原图。" : "旧版封面未记录构图。重新生成时会使用上方选择。", failed:job?.error,
       queued:relayMessage(job?.status, "等待智能选帧。")};
-    status.textContent = posting ? "正在发送到原对话…" : !initialized ? "正在读取封面记录…" :
+    status.textContent = posting ? "正在提交给助手…" : !initialized ? "正在读取封面记录…" :
       p.reviewSubmission ? "成片正在修订，新版就绪后可生成封面。" :
       progress[job?.stage] || (balanced ? "人物和素材同样醒目，保留自然场景，避免小窗和遮脸。" : material ? "突出片中的案例和演示细节，人物缩小辅助。" : "突出人物表情和手势，保留原片中的真实形象。");
     const proof = panel.querySelector(".coverProof");
@@ -761,8 +761,8 @@ function coverDialog(version) {
         {mode:"cover",title:b.title,subtitle:b.subtitle,progress:job.progress || {percent:0,estimated:true}});
     } else proof.replaceChildren();
     if (posting || !initialized) WorkUI.meter(status,"准备封面");
-    make.textContent = failed(latest) ? "重新发送到对话" : running(latest) ? "等待生成" :
-      ready ? "再生成一张" : latest?.stage==="failed" ? "重试生成" : "发送到对话生成";
+    make.textContent = failed(latest) ? "重新提交给助手" : running(latest) ? "等待生成" :
+      ready ? "再生成一张" : latest?.stage==="failed" ? "重试生成" : "提交助手生成";
     make.disabled = !initialized || posting || !!uploads.size || !!p.reviewSubmission || !b.title || running(latest);
     form.inert = posting;
     for (const box of panel.querySelectorAll(".coverPicker"))
@@ -780,7 +780,7 @@ function coverDialog(version) {
       `<div><button type="button" data-brief="${i}" title="${esc(item.brief.idea || item.brief.title)}"><span>${item.brief.ratio} · ${focuses[item.brief.focus] || "旧版"}</span>
         <b>${esc(item.brief.title)}</b></button>${item.url ?
           `<a href="${item.url}" target="_blank" rel="noopener">查看</a><a href="${item.url}?download=1" download>下载</a>` :
-          `<small>${item.stage==="queued" && item.status==="unknown" ? "待核实" : running(item) ? "处理中" : "待重试"}</small>`}</div>`).join("") : "";
+          `<small>${item.stage==="queued" && item.status==="unknown" ? "待核实" : item.status==="local" ? "等待领取" : running(item) ? "处理中" : "待重试"}</small>`}</div>`).join("") : "";
     clearTimeout(timer);
     if (items.some(running)) timer = setTimeout(refresh, 2500);
   }

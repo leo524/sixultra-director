@@ -81,7 +81,7 @@ def home(server):
         roughChat=True,
         canInstall=bool(jianying.destination()),
         cases=library.catalog(server.library),
-        canRelay=bool(server.dest),
+        canRelay=bool(server.dest), localRelay=bool(getattr(server.dest, "local", False)),
     )
 
 
@@ -398,10 +398,59 @@ def cut_project(server, state):
         return "/p/" + dest.name + "/"
 
 
+def verified_cut(folder, state):
+    import rough
+    import rough_chat
+    source = video_sequence.clip(folder)
+    analysis = folder / "analysis"
+    require(not analysis.is_symlink() and all(
+        (analysis / name).is_file() and not (analysis / name).is_symlink()
+        for name in ("plan.json", "timeline.json")), "缺少粗剪时间轴，请检查项目文件")
+    timeline = read(analysis / "timeline.json")
+    require(rough.identify(source) == timeline["source"] == state.get("source", timeline["source"]),
+            "粗剪原片已变化，无法沿用原剪点")
+    plan = rough.timeline(read(analysis / "plan.json"))
+    # Older local drafts rounded subtitle times to milliseconds.
+    require(all(timeline[k] == plan[k] for k in ("fps", "frames", "durationUs", "clips", "removedFrames", "source"))
+            and timeline["durationUs"] == round(state["duration"] * 1e6)
+            and len(timeline["cues"]) == state["captions"] > 0, "粗剪画面与字幕时间轴不一致")
+    if state.get("preview"):
+        require(timeline == plan and state["preview"] == rough_chat.fingerprint(analysis),
+                "粗剪时间轴已修改，请先重新复核")
+    return source, timeline
+
+
+def compatible_cut(server, body):
+    """Render only on demand, without starting packaging or changing the project."""
+    import rough
+    key = body.get("id")
+    require(isinstance(key, str) and re.fullmatch(TOKEN, key), "粗剪编号无效")
+    folder = server.projects / ("rough-" + key)
+    require(folder.is_dir() and not folder.is_symlink(), "粗剪目录无效")
+    with library.lock(folder):
+        state = rough_studio.status(folder, details=False)
+        require(state["stage"] == "ready" and state.get("preview") == body.get("preview"),
+                "粗剪未完成或已换版")
+        source, timeline = verified_cut(folder, state)
+        video = folder / "rough.mp4"
+        require(not video.is_symlink(), "无效输出路径")
+        receipt = folder / ".compatible.json"
+        def signature():
+            st = video.stat()
+            return dict(preview=state.get("preview"), size=st.st_size, modified=st.st_mtime_ns)
+        if not (video.is_file() and receipt.is_file() and not receipt.is_symlink()
+                and read(receipt) == signature()):
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                rough.render(source, Path(tmp), timeline)
+                require(verified_cut(folder, state)[1] == timeline, "生成期间剪辑发生变化")
+                (Path(tmp) / "rough.mp4").replace(video)
+                save(signature(), receipt)
+        return dict(ready=True)
+
+
 def package_cut(server, body):
     """Only a deliberate click on a finished cut can start creative proposals."""
     import rough
-    import rough_chat
 
     key = body.get("id")
     desktop = getattr(server, "desktop", None)
@@ -420,22 +469,7 @@ def package_cut(server, body):
         require(not dest.exists() and not dest.is_symlink(), "关联项目不匹配，已保留原项目")
         packaging = miniature.choice(body)
         direction = strategy.choice(body)
-        source = video_sequence.clip(folder)
-        analysis = folder / "analysis"
-        require(not analysis.is_symlink() and all(
-            (analysis / name).is_file() and not (analysis / name).is_symlink()
-            for name in ("plan.json", "timeline.json")), "缺少粗剪时间轴，请检查项目文件")
-        timeline = read(analysis / "timeline.json")
-        require(rough.identify(source) == timeline["source"] == state.get("source", timeline["source"]),
-                "粗剪原片已变化，无法沿用原剪点")
-        plan = rough.timeline(read(analysis / "plan.json"))
-        # Older local drafts rounded subtitle times to milliseconds.
-        require(all(timeline[k] == plan[k] for k in ("fps", "frames", "durationUs", "clips", "removedFrames", "source"))
-                and timeline["durationUs"] == round(state["duration"] * 1e6)
-                and len(timeline["cues"]) == state["captions"] > 0, "粗剪画面与字幕时间轴不一致")
-        if state.get("preview"):
-            require(timeline == plan and state["preview"] == rough_chat.fingerprint(analysis),
-                    "粗剪时间轴已修改，请先重新复核")
+        source, timeline = verified_cut(folder, state)
         title = re.sub(r"[ ·_-]*(?:初剪|粗剪)$", "", state["title"]).strip() or "口播"
         category = timeline.get("category")
         if category not in SLOTS or category == "自定义":
@@ -691,6 +725,11 @@ def post(h, route, length, query):
         return video_sequence.pending(server, body, rough_studio.safe_title)
     if route == "/rough-confirm":
         return rough_studio.confirm(server, body)
+    if route == "/rough-compatible":
+        return compatible_cut(server, body)
+    if route == "/rough-approve":
+        import rough_chat
+        return rough_chat.approve(server, body)
     if route == "/rough-package":
         return package_cut(server, body)
     if route == "/rough-jianying":
@@ -730,11 +769,7 @@ def post(h, route, length, query):
         item = library.lookup(lib, body["id"])
         require(item["revision"] == body.get("revision"), "案例已变化，请重新打开")
         require((item.get("recipe") or {}).get("schema") != 2, "成片模板已审核")
-        msg = (
-            f"请用 $sixultra-director 精读本机灵感库 {json.dumps(str(lib), ensure_ascii=False)} 中的案例 "
-            f"{item['id']}，先核对 revision 为 {item['revision']}，查看关键帧和视频，试听音轨，"
-            "只用 inspiration.py refine 更新本条名称和六项方法，不改视频项目。"
-        )
+        msg = study_prompt(lib, item)
         return relay.explicit(
             relay.destination(server),
             msg,
@@ -742,3 +777,12 @@ def post(h, route, length, query):
             "study-" + str(item["revision"]),
         )
     raise ValueError("未知操作")
+
+
+def study_prompt(lib, item):
+    msg = (
+        f"请用 $sixultra-director 精读本机灵感库 {json.dumps(str(lib), ensure_ascii=False)} 中的案例 "
+        f"{item['id']}，先核对 revision 为 {item['revision']}，查看关键帧和视频，试听音轨，"
+        "只用 inspiration.py refine 更新本条名称和六项方法，不改视频项目。"
+    )
+    return msg

@@ -84,7 +84,7 @@ const taskName = () => ({
   board: "修订分镜", production: "制作审阅版", review: "修订审阅版",
 })[p.relayTask];
 const retryButton = () => !submitting && taskName() && canSend(p.relayStatus)
-  ? btn("retryRelay", p.relayStatus ? "重试发送" : "发送到对话 · " + taskName(), "primary")
+  ? btn("retryRelay", p.relayStatus ? "重试发送" : "提交助手 · " + taskName(), "primary")
   : "";
 function refreshBatch() {
   if (tab !== 2) return draw();
@@ -92,7 +92,7 @@ function refreshBatch() {
   inspector();
 }
 function notice() {
-  if (submitting) return "正在提交到原对话…";
+  if (submitting) return "正在提交给助手…";
   const result = {
     analysis: "提案就绪后本页自动更新。",
     ideas: "修改完成后在这里重新选择创意。",
@@ -162,7 +162,7 @@ function batchPanel() {
   const notes = pending();
   modal('<section class="whole"><h2>' + (submitted() ? "已提交" : "待提交") +
     '的意见 · ' + notes.length + '</h2><p>' +
-    (submitted() ? esc(notice()) : tab === 0 ? "一起提交两套方案的修改意见，完成后再选择创意。" : "全片和逐镜意见将一起发回原对话，锁定镜头保持不变。") +
+    (submitted() ? esc(notice()) : tab === 0 ? "一起提交两套方案的修改意见，完成后再选择创意。" : "全片和逐镜意见将一起提交给助手，锁定镜头保持不变。") +
     '</p>' + notes.map(n => '<div class="note"><b>' +
     (n.stage === "ideas" ? "方案 " + (n.choice ? "B" : "A") : n.scope === "global" ? "全片" : "场景 " + esc(n.sid) + (n.time == null ? "" : " · " + tm(n.time)) + (n.box ? " · 已圈选" : "")) +
     '</b>' + noteBody(n) + '</div>').join("") +
@@ -591,7 +591,7 @@ function header() {
     actions = btn("batch", "本轮意见 · " + pending().length, "outline") +
       (retryButton() || '<span class="batch-state" role="status">' +
         (submitting ? "正在提交…" : ({
-          queued: "已发送 · 等待更新", waiting: "已排队 · 待唤醒", sending: "正在发送…",
+          local: "等待领取 · 在助手说「继续工作台」", queued: "已接收 · 等待更新", waiting: "已排队 · 待唤醒", sending: "正在发送…",
         })[p.relayStatus] || "发送状态待确认") + "</span>");
   } else if (canEdit()) {
     if (tab === 2 && p.versions.length > 1 && !pending().length)
@@ -612,7 +612,7 @@ function header() {
     }
   } else if (tab === latest() && p.relayTask && p.stage !== "analysis") {
     actions = retryButton() || '<span class="batch-state" role="status">' + esc(taskName()) + " · " +
-      (p.relayStatus === "sending" ? "发送中" : p.relayStatus === "unknown" ? "待确认" : p.relayStatus === "waiting" ? "已排队" : "处理中") + "</span>";
+      (p.relayStatus === "local" ? "等待助手领取" : p.relayStatus === "sending" ? "发送中" : p.relayStatus === "unknown" ? "待确认" : p.relayStatus === "waiting" ? "已排队" : "处理中") + "</span>";
   } else if (tab < latest()) {
     const target = ["ideas","board"][tab];
     if (rewindTargets().includes(target)) actions += btn("rollback:"+target,"回退至此步骤");
@@ -786,7 +786,7 @@ function subtitleSetting() {
 // indicate queue state, never how many frames the renderer has finished.
 let packView;
 const showPackaging = () =>
-  p.stage === "production" && !["failed","offline"].includes(p.relayStatus) && (WorkUI.active(p.relayStatus) ||
+  p.stage === "production" && !["failed","offline","local"].includes(p.relayStatus) && (WorkUI.active(p.relayStatus) ||
     p.productionProgress?.percent > 0);
 function updatePackaging(status) {
   const panel = $(".packView");
@@ -1187,7 +1187,7 @@ async function act(action) {
   if (["trial","audit","template","cover"].includes(k)) return toolsAction(k);
   if (k === "retryRelay") {
     if (!retryButton()) return;
-    toast("正在发送到原对话…");
+    toast("正在提交给助手…");
     if (await send({op:k, notify:true, task:p.relayTask, attempt:p.relayAttempt})) {
       if (tab !== latest()) tab = latest();
       refreshBatch();
@@ -1341,7 +1341,7 @@ async function act(action) {
   }
   const notify = k === "choose" || k === "approve";
   if (k === "restore" && !confirm("切换至另一版审片视频？")) return;
-  if (notify) toast("正在保存并发送到原对话…");
+  if (notify) toast("正在保存并提交给助手…");
   const ok =
     k === "detach"
       ? await send({ sid: s.id, file: s.assets[id].file }, "detach")

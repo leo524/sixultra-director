@@ -857,8 +857,10 @@ $("#cancel").onclick = () => {
 };
 const cutStages = {
   pending: "等待确认",
-  chat: "等待对话接手",
-  editing: "听原声，核对重录和字幕",
+  chat: "等待助手接手",
+  local: "等待助手领取",
+  audition: "等待你试听",
+  editing: "核对重录和字幕",
   checking: "复核剪后文稿与音频接缝",
   installing: "导入剪映草稿",
   queued: "准备粗剪",
@@ -911,7 +913,7 @@ function roughProgress(v) {
   const stages = ["transcribing", "editing", "checking", "drafting"];
   if (v.autoInstall) stages.push("installing");
   if (v.stage === "chat")
-    return [relayMessage(v.relayStatus, "等待大模型接手粗剪。"), 0];
+    return [relayMessage(v.relayStatus, "等待开始粗剪。"), 0];
   const step = stages.indexOf(v.stage);
   const asr = v.stage === "transcribing";
   if (v.engine !== "chat" || step < 0)
@@ -994,8 +996,8 @@ function pendingCut(v, draft) {
     <textarea id="cutBrief" rows="3" maxlength="2000" aria-describedby="cutBriefCount"
       placeholder="例如，保留完整操作和现场声，重复讲解只留最后一遍，结尾多留两秒。"></textarea>
     <div class="row cutLinks"><button id="confirmCut" class="cutAction">${icon("cut")}确认粗剪</button><button id="discardCut">重新选择</button></div></section></div>`,
-    "确认后自动发送到原对话，由大模型粗剪并复核。" +
-      (db.canInstall ? "完成后自动导入剪映。" : "未找到本机剪映目录，将保留草稿 ZIP。"),
+    "确认后提交给助手粗剪并复核。" +
+      (db.canInstall ? "先检查剪映目录的草稿格式，再尝试写入。" : "未找到本机剪映目录，将保留草稿 ZIP。"),
   );
   const preview = $("#reviewRaw");
   const briefBox = $("#cutBrief"), draftKey = "sixultra.roughBrief." + v.id;
@@ -1053,7 +1055,7 @@ function pendingCut(v, draft) {
         saveBrief("");
         return location.replace(cutUrl);
       }
-      confirm.textContent = v.parts?.length > 1 ? "正在合并并发送到对话…" : "正在发送到对话…";
+      confirm.textContent = v.parts?.length > 1 ? "正在合并并提交…" : "正在提交…";
       await api("/rough-confirm", {
         id: v.id,
         confirmed: true,
@@ -1079,7 +1081,7 @@ function showCutRelay(v) {
   if (canSend(sent)) {
     showCut(
       `<h2>${E(displayProjectTitle(v.title))}</h2><p>${E(v.canResume ? "粗剪已暂停。转写结果已保留，尚未生成草稿。" : relayMessage(sent, ""))}</p>
-      <div class="row cutLinks"><button id="retryCut" class="cutAction">${v.canResume ? "从上次进度继续" : "重新发送到对话"}</button>${another}</div>`,
+      <div class="row cutLinks"><button id="retryCut" class="cutAction">${v.canResume ? "从上次进度继续" : "重新提交给助手"}</button>${another}</div>`,
       v.canResume ? "无需重新上传或转写。助手将听原声、复听剪后接缝，通过后生成草稿。" : "视频已保留。重试只发送这次粗剪任务，无需重新上传。",
     );
     const retry = $("#retryCut");
@@ -1099,10 +1101,57 @@ function showCutRelay(v) {
     return;
   }
   if (!v.error && ["queued", "waiting"].includes(sent)) progressView(v);
-  else cutProgress(displayProjectTitle(v.title), v.error || relayMessage(sent, "等待大模型接手粗剪。"), 0);
+  else cutProgress(displayProjectTitle(v.title), v.error || relayMessage(sent, "等待开始粗剪。"), 0);
   if (sent === "waiting" || sent === "unknown")
     $("#cutHint").textContent = "可以回到启动工作台的对话查看队列，无需复制指令或重复提交。";
   setTimeout(monitorCut, 2200);
+}
+function showAudition(v) {
+  const url = name => "/rough/" + v.id + "/" + name + "?v=" + v.manualReview;
+  const jumps = (v.joins || []).map((j, i) =>
+    `<button type="button" data-join="${i}">剪后 ${j.target.toFixed(1)}s</button>`).join("");
+  const flags = (v.editorial?.points || []).map(p =>
+    `<button type="button" data-at="${E(p.time)}">${E(p.time)}　${E(p.text)}</button>`).join("");
+  showCut(`<section class="listenCheck">
+    <h2>请试听这版粗剪</h2><p>当前助手未能听取音频。请对照原声和剪后效果，核对断句、接缝和字幕。</p>
+    <label>原声<audio id="beforeCut" controls preload="metadata" src="${url("original.wav")}"></audio></label>
+    <label>剪后<audio id="afterCut" controls preload="metadata" src="${url("listen.wav")}"></audio></label>
+    ${flags ? '<strong>待核位置</strong><div class="jumpList">'+flags+'</div>' : ""}
+    ${jumps ? '<details><summary>定位接缝 · '+v.joins.length+' 处</summary><div class="jumpList">'+jumps+'</div></details>' : ""}
+    <a href="${url("preview.srt")}" download>下载剪后字幕核对</a>
+    <button class="cutAction" id="approveAudio" disabled>已试听并确认，生成草稿</button>
+    </section>`, "请先播放两段音频。如需修改，把时间和问题告诉原助手，修改后刷新此页重新试听。");
+  const before = $("#beforeCut"), after = $("#afterCut"), button = $("#approveAudio");
+  for (const a of [before, after]) {
+    a.onplay = () => (a === before ? after : before).pause();
+    a.ontimeupdate = () => {
+      if (a.played.length) a.dataset.played = "yes";
+      if (before.dataset.played && after.dataset.played && !button.dataset.sending) button.disabled = false;
+    };
+  }
+  document.querySelectorAll(".jumpList button").forEach(b => b.onclick = () => {
+    let at;
+    if (b.dataset.join !== undefined) {
+      const j = v.joins[Number(b.dataset.join)];
+      before.pause();
+      before.currentTime = Math.max(0, j.source - 1.5);
+      at = j.target;
+    } else at = b.dataset.at.split(":").reduce((s, n) => 60*s + Number(n), 0);
+    after.currentTime = Math.max(0, at - 1.5);
+    after.play().catch(() => hint("音频已更新，请刷新后试听。"));
+  });
+  button.onclick = async () => {
+    before.pause(); after.pause();
+    button.dataset.sending = "1"; button.disabled = true;
+    button.textContent = "正在生成草稿…";
+    try {
+      await api("/rough-approve", {id:v.id, preview:v.preview, token:v.manualReview, confirmed:true});
+      await monitorCut();
+    } catch (e) {
+      hint(e.message);
+      await monitorCut();
+    }
+  };
 }
 function showResult(v) {
   const seconds = (x) => Number(x.toFixed(2)) + " 秒";
@@ -1110,7 +1159,7 @@ function showResult(v) {
   const review = !report ? "" : report.mode === "basic"
     ? "本机语义审稿未完成，仅执行基础粗剪。请复核口误和重录。"
     : [
-        v.audioReview ? "已听原声和剪后接缝 · 复核 " + v.audioReview.round + " 轮" : report.mode === "chat" ? "对话模型已粗剪并复核" :
+        v.reviewMode === "user" ? "助手已复核文稿 · 用户已确认试听" : v.audioReview ? "已听原声和剪后接缝 · 复核 " + v.audioReview.round + " 轮" : report.mode === "chat" ? "对话模型已粗剪并复核" :
           report.mode === "partial" ? "部分语义判断未完成" : `语义审稿完成，剪后复审 ${report.rounds} 轮`,
         report.mode === "chat" ? `内容删剪 ${report.edits} 处` : `剪去重录 ${report.retakes} 处`,
         report.fixes ? `校正字幕 ${report.fixes} 处` : "",
@@ -1120,14 +1169,15 @@ function showResult(v) {
   const btn = !installed && v.destination
     ? `<button class="cutSecondary" id="installDraft">导入剪映</button>`
     : "";
+  const check = v.draftCompatibility || {};
   const detail = installed
-    ? "在剪映首页的「本地草稿」中选择上方同名工程即可打开。"
-    : v.installError ||
+    ? "请在剪映首页检查同名工程。若未显示或打不开，可使用兼容下载。"
+    : check.warning || v.installError ||
       (v.destination
         ? "可将这份草稿导入本机剪映。"
         : "解压后将整个文件夹放入剪映草稿目录。");
   showCut(
-    `<div class="row cutDone"><i>${icon("ok")}</i>${installed ? "已导入剪映 · 本地草稿" : "剪映草稿已生成"} · 100%</div><h2>${E(v.installedName || displayProjectTitle(v.title))}</h2>
+    `<div class="row cutDone"><i>${icon("ok")}</i>${installed ? "已写入剪映草稿目录" : "剪映草稿已生成"} · 100%</div><h2>${E(v.installedName || displayProjectTitle(v.title))}</h2>
   <dl>${[
     ["原片时长", seconds(v.seconds)],
     ["粗剪时长", seconds(v.duration)],
@@ -1139,6 +1189,13 @@ function showResult(v) {
   ${review ? `<p class="cutFacts">${E(review)}</p>` : ""}
   ${report?.points?.length ? `<details class="cutFacts"><summary>查看待核位置（剪映时间）</summary>
     ${report.points.map(p => `<div>${E(p.time)}　${E(p.text)}</div>`).join("")}</details>` : ""}
+  <details class="cutFacts compatibleCut" ${check.warning && !installed ? "open" : ""}>
+    <summary>兼容下载 · MP4 和独立字幕${check.version ? " · 检测到剪映 "+E(check.version) : ""}</summary>
+    <p>${E(detail)}</p>
+    <p>在剪映新建工程，将视频放到时间轴起点，再导入 SRT。字幕可编辑，视频已合并，无法直接调整原剪点。</p>
+    <div class="row cutLinks"><button id="compatibleVideo" class="cutSecondary">生成并下载 MP4</button>
+    <a class="cutSecondary" href="/rough/${v.id}/rough.srt" download>下载 SRT</a></div>
+  </details>
   <div class="cutNext">
     ${!v.packageUrl && db.strategies && window.StrategyPicker ? '<div id="cutDirection"></div>' : ""}
     ${v.packageUrl ? "" : packagingChoice("cutPackaging")}
@@ -1152,8 +1209,22 @@ function showResult(v) {
       ? "已关联包装项目，可继续上次的进度。"
       : "将用工作台粗剪版和校对字幕新建项目，自动生成创意提案。不含剪映里的后续修改。"}</div>
   </div>`,
-    detail + " 草稿引用工作台的原片副本，请保留该文件。",
+    (check.warning && !installed ? "" : detail + " ") + "草稿引用工作台的原片副本，请保留该文件。",
   );
+  $("#compatibleVideo").onclick = async function () {
+    this.disabled = true;
+    this.textContent = "正在生成无硬字幕视频…";
+    try {
+      await api("/rough-compatible", {id:v.id, preview:v.preview});
+      const link = document.createElement("a");
+      link.href = "/rough/" + v.id + "/rough.mp4";
+      link.download = "rough.mp4"; link.className = "cutSecondary";
+      link.textContent = "下载 MP4";
+      this.replaceWith(link); link.click();
+    } catch (e) {
+      this.textContent = "重试生成 MP4"; this.disabled = false; hint(e.message);
+    }
+  };
   // A completed project only replays the illustration on an explicit deep link.
   if (v.engine === "chat" && v.preview && location.hash === "#cuts") openRoughView(v);
   const install = $("#installDraft");
@@ -1217,6 +1288,7 @@ async function monitorCut() {
     if (id !== cutId) return;
     if (v.id !== id) return failCut("任务已变化，请刷新后查看。", true);
     if (v.stage === "pending") return pendingCut(v);
+    if (v.stage === "checking" && v.manualReview) return showAudition(v);
     if (v.stage === "chat" || v.canResume) return showCutRelay(v);
     if (["editing","checking"].includes(v.stage) && v.relayStatus === "unknown")
       return failCut("暂时无法确认助手是否还在处理，已保留进度。", true);
@@ -1359,7 +1431,7 @@ async function openPicker() {
 $("#startBrief").onclick = $("#cite").onclick = $("#addCase").onclick = openPicker;
 function ingest() {
   modal(
-    `<div class="compact"><h2>采集参考视频</h2><p class="muted">本机提取八张关键帧和节奏特征，保存带声音的预览副本。</p><form id="ingest"><label>视频<input class="formfield" type="file" required accept=".mov,.mp4,.m4v,.webm,.mkv"></label><label>灵感名称<input class="formfield" maxlength="48" placeholder="留空按画面特征命名"></label><label>适用类型<select class="formfield"><option value="">不限</option>${categories.map((c) => "<option>" + c + "</option>").join("")}</select></label><label>特别想学的地方<textarea class="formfield" maxlength="1600" placeholder="选填，例如开场的剪切和运镜"></textarea></label><button class="primary">分析并收录</button>${db.canRelay ? '<label class="learn"><input type="checkbox" id="deep" checked> 同时发回原对话，由导演精读并命名</label>' : ""}</form></div>`,
+    `<div class="compact"><h2>采集参考视频</h2><p class="muted">本机提取八张关键帧和节奏特征，保存带声音的预览副本。</p><form id="ingest"><label>视频<input class="formfield" type="file" required accept=".mov,.mp4,.m4v,.webm,.mkv"></label><label>灵感名称<input class="formfield" maxlength="48" placeholder="留空按画面特征命名"></label><label>适用类型<select class="formfield"><option value="">不限</option>${categories.map((c) => "<option>" + c + "</option>").join("")}</select></label><label>特别想学的地方<textarea class="formfield" maxlength="1600" placeholder="选填，例如开场的剪切和运镜"></textarea></label><button class="primary">分析并收录</button>${db.canRelay ? '<label class="learn"><input type="checkbox" id="deep" checked> 同时提交助手精读并命名</label>' : ""}</form></div>`,
   );
   $("#ingest").onsubmit = async (e) => {
     e.preventDefault();

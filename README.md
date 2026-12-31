@@ -1,8 +1,8 @@
 # SixUltra Director · 六叔视频导演
 
-[下载 v0.4.0](https://github.com/leo524/sixultra-director/releases/tag/v0.4.0) · [更新日志](CHANGELOG.md)
+[下载 Web Skill v0.4.1](https://github.com/leo524/sixultra-director/releases/tag/v0.4.1) · [更新日志](CHANGELOG.md)
 
-本仓库维护 Codex Skill 和本地 Web 工作台。可以从口播原片开始粗剪，也可以直接上传剪好的视频做包装。Mac 客户端从本版起单独维护，旧版源码保留在 [v0.3.0](https://github.com/leo524/sixultra-director/tree/v0.3.0/macos)。
+本仓库维护 SixUltra Director Skill 和本地 Web 工作台。可以从口播原片开始粗剪，也可以直接上传剪好的视频做包装。Mac 客户端从本版起单独维护，旧版源码保留在 [v0.3.0](https://github.com/leo524/sixultra-director/tree/v0.3.0/macos)。
 
 特效包装可批量添加项目视频，拖动或用箭头调整顺序。「提案建议」中输入 @ 可引用任一项目视频或补充素材。图片、参考视频、音频、文件夹和全片 SRT 都从这里添加。普通音频用作参考，需替换原声时选择「添加全片配音」。未提供 SRT 时自动识别字幕。
 
@@ -21,6 +21,16 @@
 新建或粗剪完成后，可将「包装风格」从默认的「图形动效」切换到[微缩景观](references/miniature.md)。点击示意图可放大，点击名称或卡片空白处切换。选项与内容类型独立，创建后随项目保留。静态示意图仅供选择，制作按本期文案和素材重新建场。离线 Three.js r180（MIT，许可见 assets/miniature/three.js）按镜使用。
 
 做产品宣传片时选「产品展示」。两案以不同动作呈现产品差异，确认后按真实演示设计取景、声音与停留。导演自审会提示节奏过平、结果过短和音效错位。详见[产品宣传片](references/product.md)，无需另装 huashu-motion。
+
+## 豆包工作等本地助手
+
+将 ZIP 交给有本机终端权限的助手，可直接说下面这句话。
+
+> 请在你实际使用的技能目录安装或更新这个 Web Skill，复用已有环境与工作区，保留原项目。按 SKILL.md 启动本机工作台，发给我链接，然后在本对话中等待领取一次确认任务。
+
+工作台显示「本机接力」时不需要手动绑定，也不需要安装 Codex。只有助手仍在等待时，点击确认才会直接被领取。等待结束后，在同一助手说「继续工作台」。不支持本地命令或不能访问同一工作目录的宿主无法使用接力。详见[工作台接力](references/studio.md)。
+
+若助手不能实际听音，会在 Web 粗剪页交给你试听。可对比原声、剪后音频，点选接缝及待核词，确认后才出草稿。改动后须重新确认。
 
 ## 安装 Codex Skill
 
@@ -57,10 +67,11 @@ export NODE_PATH="$PWD/.director-browser/node_modules${NODE_PATH:+:$NODE_PATH}"
 
 > 用 $sixultra-director 启动工作台。使用工作区的 .venv-director 和 .director-browser/node_modules，项目放在 output/sixultra-director。返回本机链接。
 
-自动回传依赖启动对话的 `CODEX_THREAD_ID` 和支持 `codex queue --resume` 的 CLI。工作台只监听本机地址。更新技能后，在没有制作任务运行时重启服务并刷新页面。
+Codex 原生自动回传依赖启动对话的 `CODEX_THREAD_ID` 和支持 `codex queue --resume` 的 CLI。工作台只监听本机地址。更新技能后，在没有制作任务运行时重启服务并刷新页面。
 
 - 叠加中文字幕需本机中文字体，可用 `SIXULTRA_SUBTITLE_FONT` 指定字体文件。原片已有字幕时建议关闭叠加。
-- 自动导入使用 Mac 剪映的本地草稿目录。自定义目录可设置 `SIXULTRA_JIANYING_DIR`，草稿 ZIP 另外保留。
+- 自动写入使用 Mac 剪映的本地草稿目录。可设置 `SIXULTRA_JIANYING_DIR`。只抽查草稿文件头，不改已有工程，格式不同会暂停自动写入。ZIP 仍保留可编辑时间轴，引用本机原片副本。
+- [pyJianYingDraft 上游说明](https://github.com/GuanYixuan/pyJianYingDraft#跨平台兼容性)支持 Mac 生成草稿，未提供 Mac 剪映版本的开稿保证。写入目录后请在剪映核实。无法打开时，在粗剪结果页展开「兼容下载」，用无硬字幕 MP4 和 SRT 新建工程。视频已合并，字幕可单独编辑。
 - 发布包包含技能、界面、两张包装风格示意图、离线三维组件、操作说明和依赖清单。模型、浏览器、用户视频、草稿、历史项目和个人灵感库均不随包分发。
 
 ## 从源码验证与打包
